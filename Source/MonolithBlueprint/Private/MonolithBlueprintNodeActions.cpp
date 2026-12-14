@@ -33,6 +33,7 @@
 #include "K2Node_ClearDelegate.h"
 #include "K2Node_CallDelegate.h"
 #include "K2Node_Self.h"
+#include "K2Node_FunctionEntry.h"
 #include "K2Node_FunctionResult.h"
 #include "K2Node_MakeStruct.h"
 #include "K2Node_BreakStruct.h"
@@ -555,6 +556,22 @@ static void BindVariableNodeReference(UK2Node_Variable* VarNode, UBlueprint* BP,
 		{
 			VarNode->VariableReference.SetLocalMember(VarFName, TopGraph->GetName(), LocalVarGuid);
 			return;
+		}
+		// Function inputs ("Get Source" in a function with a Source input) are function-scoped too, but
+		// have no local-variable GUID: bind them to the function by name, as the editor's getter does.
+		// A self-member bind would find no property and leave the node without a data pin.
+		TArray<UK2Node_FunctionEntry*> EntryNodes;
+		TopGraph->GetNodesOfClass(EntryNodes);
+		for (const UK2Node_FunctionEntry* Entry : EntryNodes)
+		{
+			for (const TSharedPtr<FUserPinInfo>& Pin : Entry->UserDefinedPins)
+			{
+				if (Pin.IsValid() && Pin->PinName == VarFName)
+				{
+					VarNode->VariableReference.SetLocalMember(VarFName, TopGraph->GetName(), FGuid());
+					return;
+				}
+			}
 		}
 	}
 	VarNode->VariableReference.SetSelfMember(VarFName);
