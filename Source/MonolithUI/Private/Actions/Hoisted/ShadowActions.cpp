@@ -47,6 +47,7 @@
 
 // MonolithUI shared color parser.
 #include "MonolithUICommon.h"
+#include "MonolithAssetUtils.h"
 
 namespace MonolithUI::ShadowInternal
 {
@@ -451,16 +452,12 @@ FMonolithActionResult MonolithUI::FShadowActions::HandleApplyBoxShadow(const TSh
             FAssetRegistryModule::AssetCreated(MIC);
             Package->MarkPackageDirty();
 
-            const FString PackageFilename = FPackageName::LongPackageNameToFilename(
-                Package->GetName(), FPackageName::GetAssetPackageExtension());
-            FSavePackageArgs SaveArgs;
-            SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
-            SaveArgs.SaveFlags = SAVE_NoError;
-            const bool bSaved = UPackage::SavePackage(Package, MIC, *PackageFilename, SaveArgs);
+            FString SaveError;
+            const bool bSaved = FMonolithAssetUtils::SaveAssetPackage(Package, &SaveError);
             if (!bSaved)
             {
                 return FMonolithActionResult::Error(
-                    FString::Printf(TEXT("UPackage::SavePackage failed for '%s'"), *PackageFilename),
+                    FString::Printf(TEXT("Shadow material instance created in memory but not saved to disk: %s"), *SaveError),
                     -32603);
             }
             ShadowMID = MIC;

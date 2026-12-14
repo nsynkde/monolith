@@ -456,10 +456,8 @@ namespace
         bOutCompiled = true;
 
         WBP->GetPackage()->MarkPackageDirty();
-        FSavePackageArgs SaveArgs;
-        SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
         const FString FileName = FPackageName::LongPackageNameToFilename(AssetPath, FPackageName::GetAssetPackageExtension());
-        UPackage::SavePackage(WBP->GetPackage(), WBP, *FileName, SaveArgs);
+        FMonolithAssetUtils::SaveAssetPackage(WBP->GetPackage());
         bOutSaved = true;
     }
 

@@ -6,12 +6,67 @@
 
 ---
 
+## 2026-11-19 — OPEN: follow-ups from the post-0.24.0 cycle
+
+Scoped out while landing the MVVM, skeleton / physics / Control Rig, node-measurement, component-swap and property-path work. None block what shipped.
+
+1. **MVVM authoring gaps (#173).** `mvvm_get_view` reads conditions, but there is no write path yet.
+   - **Add:** `mvvm_add_condition` / `mvvm_remove_condition` (WISHLIST) over the subsystem's `AddCondition` + `SetConditionPath` / `SetConditionDestinationPath` / `SetConditionOperation*` (present in 5.7 and 5.8).
+   - **Add:** panel-widget view extensions (`UMVVMBlueprintViewExtension_PanelWidget`; private fields need reflection) (WISHLIST).
+   - **Add:** viewmodel rename / reparent after creation, backward (destination-to-source) conversion functions, split pins, and default values for conversion / event arguments (only paths can be assigned today) (WISHLIST).
+2. **No `remove_control_rig_variable`.** `add_control_rig_variable` shipped; the interface has `RemoveMemberVariable`, so the remove side is a small follow-up (WISHLIST).
+3. **Skeleton renames.** No rename for slots, skeleton curves or blend profiles, and `remove_skeleton_slot` does not scan for references before removing (WISHLIST).
+4. **Physics asset edits are remove-then-add.** `add_physics_body` refuses an existing body instead of replacing it in place (engine `RecreateBody`), and `remove_physics_constraint` leaves pair collision disabled; call `set_body_collision` explicitly.
+5. **`get_graph_data include_measured` is not implemented.** Suggested shape: optional boolean `include_measured` (default false). When true, call `MonolithBlueprintGraphMeasure::MeasureBlueprintGraph` once and add `w`, `h` and `pins_measured: [{name, x, y}]` to each serialized node; on failure add a top-level `measure_warning` and keep the normal output (WISHLIST).
+6. **`material auto_layout` does not use measured sizes.** `material measure_graph_nodes` only reports sizes, and only for the material's root graph (not composite subgraphs). Nested Blueprint graphs that `FindGraphByName` cannot reach (anim state-machine sub-graphs and similar) are not addressable by `blueprint measure_graph_nodes`, the same limit as `auto_layout` (WISHLIST).
+7. **`swap_component_class` covers Blueprint-added components only.** Native C++ components need the engine's component class override path (`USubobjectDataSubsystem::ChangeSubobjectClass`, gated by `GetAllowNativeComponentClassOverrides`) (WISHLIST). Separately, `dump_instance_component_values` reports the engine-generated `InstancingRandomSeed` on instanced static mesh components in every dump; consider skipping it.
+8. **Property-path grammar gaps.**
+   - `[@...]` selectors work on arrays of object references only, not arrays of structs (for example matching by a name field).
+   - `FGuid` map keys need the 32-hex-digit form; hyphenated GUIDs are rejected by the key grammar. A fallback through `FGuid::Parse` would accept them.
+   - Chained bracket segments (`Grid[2][3]`) are still rejected by `ResolvePath`, although the tokenizer emits them.
+   - The root cradle calls `PreEditChange` on the head property without a matching `PostEditChange` when the head is not an object reference. This predates the sub-object work and was left alone to keep `set_cdo_property`-equivalent behaviour.
+9. **Offline tools do not follow a relocated `ProjectIndex.db`.** Since #168 the editor writes the index to `<Project>/Saved/Monolith/` when the plugin is mounted outside the project, and honours `DatabasePathOverride`. `monolith_query.exe` still defaults to the plugin `Saved/` DB (pass `--project-db <path>`), and `monolith_offline.py` has no override at all.
+   - **Add:** a `--project-db` option in `monolith_offline.py`, and ideally automatic discovery of the per-project location in both tools.
+10. **Small ergonomics found while testing.** `blueprint create_blueprint` does not accept a Blueprint asset path as `parent_class` (`/Game/.../BP_Parent` fails; `.BP_Parent_C` works). `blueprint get_cdo_properties` warns "Unknown param" for `properties` instead of treating it as `property_names`. The "Keep BYTE-IDENTICAL with the copies in ..." comment on the `IsPluginEnabled` helper in the MonolithAI / Mesh / Index / Audio / Animation `Build.cs` files should also list MonolithUI, which now carries a copy.
+11. **Live test coverage (resolved).** Everything added in 0.25.0 was tested live on UE 5.7 and UE 5.8, including the MVVM PIE refusal, `pie_inject_key` with Debug Key, legacy key and chorded Enhanced Input triggers, and `measure_graph_nodes` refusing cleanly under `-nullrhi`.
+12. **`material build_material_graph` reports `has_errors: false` when the shader compile logs an error** (seen on UE 5.8: an SM6 "Missing input texture" error for a sampler with no texture). The result should surface material compile errors.
+13. **`set_property_at_path` on a Blueprint resolves from the CDO**, so graph nodes (`UbergraphPages[..].Nodes[@..]`) aren't reachable from the Blueprint's asset path; pass the node's own object path as `asset_path` instead. A `root: asset` option (resolve from the Blueprint object rather than its CDO) would make the sub-object selectors work there too.
+
+## 2026-10-18 — OPEN: carried out of 0.24.0
+
+1. **The Windows swap script prompts twice.** `monolith_swap.bat` asks `Install update? (Y/N)` (by design), but its `.git` / `.github` preserve steps call `xcopy` without `/y`, so when both the backup and the staged release contain `.github` the user also gets an `Overwrite ...FUNDING.yml (Yes/No/All)?` prompt mid-install. Found in the v0.24.0 end-to-end rehearsal. Harmless, but this is the auto-update path: any fix needs its own end-to-end rehearsal before it ships.
+2. **`Scripts/verify_release_body.ps1` must be given `-ArtifactDir` under Windows PowerShell 5.1.** `$PSScriptRoot` is empty inside a `param()` default there, so the derived default throws before the gate runs. Either resolve the default in the body or document the flag in the release checklist.
+3. **`blueprint set_property_access_path` is not a `batch_execute` op.**
+4. **Niagara stack-chain breakage after `remove_module` is detected, not prevented.** `add_module` / `move_module` now validate the chain and refuse instead of asserting, but the root cause of the dangling chain inside `RemoveModuleFromStack` was not found.
+5. **#142 (Smart App Control blocks unsigned DLLs) stays open.** Needs a code-signing certificate (or Microsoft Trusted Signing), not a code change.
+
+## 2026-10-18 — OPEN: source index follow-ups (after the #155 / #156 parser and lookup fixes)
+
+1. **Parser gaps that remain after parser v2.** Template out-of-line definitions (`TFoo<T>::Bar`), out-of-line operator definitions, and caller bodies whose definition header spans several lines (the reference pass matches single-line headers only) are still missed. Call references also resolve callees by bare name through a first-wins map, so a call is attributed to one same-named symbol rather than the right overload or owner.
+2. **No automatic rebuild on a parser bump.** `meta.parser_version` is only checked to log a warning on DB open; an index built by parser v1 keeps serving incomplete results until someone runs `source.trigger_reindex`.
+
+## 2026-09-28 — OPEN: source / asset index follow-ups (after the incremental project reindex fix)
+
+Scoped out while making `source.trigger_project_reindex` (and the Live Coding / hot-reload auto-kick) purge previously indexed project rows before re-indexing, bumping the source DB schema to v3, and making the startup asset delta rename `asset_name` on moves. None of these block that fix.
+
+1. **The purge's `source_fts` delete is a full-table scan on every incremental reindex.** `source_fts.file_id` is `UNINDEXED`, so `DELETE FROM source_fts WHERE file_id IN (...)` walks every chunk of the engine index (~2.3M rows) even when the project owns a small fraction of them. Measured on the real `EngineSource.db`: about 17 s with a cold page cache, about 1 s warm. The auto-kick runs this after every Live Coding patch. `references` and `includes` have no `file_id` index either, so they scan too, though more cheaply.
+   - **Add:** a way to reach a file's FTS rows without the scan — an external-content FTS table keyed by a rowid range per file, a side table mapping `file_id` to FTS rowids, or a separate FTS table for project source — plus `file_id` indexes on `references` and `includes`.
+
+2. **The Python offline indexer's schema is out of sync with the C++ schema.** `Scripts/source_indexer/db/schema.py` has no `symbol_deprecations` table and still stamps `schema_version = 1`, while the native indexer is at v3. The Python indexer is legacy and not invoked by MonolithSource, but a DB it builds would report v1 and give `check_deprecations` / `verify_symbols` nothing to read.
+   - **Add:** bring `schema.py` to v3 (the `symbol_deprecations` table with nullable `symbol_id` / `file_id`, and `SCHEMA_VERSION = 3`), or retire the Python indexer's DB-writing path outright.
+
+3. **The startup asset delta never runs the sentinel indexers.** Phase 9 of `UMonolithIndexSubsystem::StartIncrementalIndex` is a commented-out stub, so dependencies, tag references and level actors are not refreshed for assets added or modified while the editor was closed. The live Asset Registry drain does call `RunScopedSentinels`, but that function only invokes indexers whose `SupportsIncrementalIndex()` returns true, and no indexer overrides the `false` default — so the live path does not refresh that data either.
+   - **Add:** implement `IndexScoped` / `SupportsIncrementalIndex` on the sentinels that own per-asset data (`FDependencyIndexer`, `FGameplayTagIndexer`, `FLevelIndexer`), then enable Phase 9. This overlaps the `ClearOwnedData` hook proposed under *full-index resume follow-ups* item 1: a scoped pass has to clear the asset's old rows before writing new ones.
+
+---
+
 ## 2026-09-10 — OPEN: carried into 0.23.0
 
 Four items known-open at the 0.23.0 release. None of them blocks it; each is stated here so nobody rediscovers them.
 
-1. **PR #123 (index memory-pressure hardening) is deferred, not rejected.** It overlaps the editor-exit deadlock fix that shipped in 0.23.0 — both rework the same indexing-worker wait/dispatch paths in the same file, and the deadlock fix changed the shape those waits have (bounded polling with a provably-stopped abandon condition, plus an abort token on game-thread dispatches). Landing #123 on top of that as a merge would produce a file neither change was designed against.
-   - **Add:** a combined design pass over the worker's wait, dispatch and memory-pressure behaviour, then reimplement #123's intent against the post-0.23.0 shape.
+1. **PR #123 (index memory-pressure hardening) — LANDED (Unreleased), rebased onto the post-0.23.0 worker.** Remaining follow-ups:
+   - **A degraded level pass has no per-map resume.** Skipped maps are listed in `level_index_state` and the log, but only a later full reindex retries them. **Add:** a scoped level reindex for just the skipped maps.
+   - **Dependency assets a map pulls in stay resident.** The post-load release only touches the map's own packages (map, streaming sub-levels, external actor/object packages); meshes, materials and textures loaded as dependencies keep `RF_Standalone`, as they did before #123. **Add:** a safe way to tell map-only dependencies from packages something else is using, if map-heavy projects still run out of memory.
 
 2. **PR #104 (updater release-asset selection) is still open, pending an end-to-end Windows install rehearsal.** The auto-update path is client-side and time-shifted — it only runs when a NEWER release exists, and the code that runs is the *old installed version's*, not HEAD. "It compiles and the dialog appears" is not the path; v0.14.7 shipped an install path that could never once succeed on Windows and no release in fifteen cycles noticed (issues #90/#94).
    - **Add:** point a client at a real release and drive the full Install click through hash verification to staged swap, on Windows, before merging. This is the standing rule for any change to the update path, not a one-off for this PR.
@@ -85,6 +140,8 @@ PR #102 arrived in two halves. Part 1 (the Inheritable Component Handler write t
 - Default `save` to **false**, matching the rest of the namespace.
 - Call `ReconstructNode()` after a write that changes node topology, then report the resulting pin set so the caller can see what the reconstruct did.
 - Read side (`get_graph_node_properties`) is uncontroversial and can land first.
+
+**Partly covered since 2026-11-19.** `blueprint set_property_at_path` now follows object references from the asset root into sub-objects (for example `Source.Nodes[@NodeName].SomeProp`), with `[@ObjectName]` / `[@class=Name]` selectors, the sub-object edit cradle, and writes confined to the asset's own package unless `allow_external` is passed. That covers writing a node UPROPERTY reachable from an asset UPROPERTY path. It does not cover nodes reachable only through a Blueprint's graph arrays by `graph_name` + `node_id`, and does not call `ReconstructNode()`, so the dedicated pair above is still wanted.
 
 ---
 

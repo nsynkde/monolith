@@ -7,8 +7,12 @@
 #include "BlueprintEditorLibrary.h"
 #include "K2Node_FunctionEntry.h"
 #include "K2Node_FunctionResult.h"
+#include "K2Node_EditablePinBase.h"
 #include "K2Node_Event.h"
 #include "K2Node_CreateDelegate.h"
+#include "K2Node_CallFunction.h"
+#include "K2Node_Variable.h"
+#include "Kismet2/Kismet2NameValidators.h"
 #include "EdGraphSchema_K2.h"
 #include "UObject/UObjectIterator.h"
 
@@ -17,7 +21,7 @@
 void FMonolithBlueprintGraphActions::RegisterActions(FMonolithToolRegistry& Registry)
 {
 	Registry.RegisterAction(TEXT("blueprint"), TEXT("add_function"),
-		TEXT("Add a new function graph to a Blueprint"),
+		TEXT("Add a new function graph to a Blueprint. Optionally seed its parameters from a prototype UFunction (prototype_class + prototype_function), which copies by-reference / const parameter flags exactly."),
 		FMonolithActionHandler::CreateStatic(&HandleAddFunction),
 		FParamSchemaBuilder()
 			.RequiredAssetPath(TEXT("asset_path"), TEXT("Blueprint asset path"))
@@ -31,6 +35,8 @@ void FMonolithBlueprintGraphActions::RegisterActions(FMonolithToolRegistry& Regi
 			.Optional(TEXT("access"), TEXT("string"), TEXT("Access specifier: Public, Protected, or Private"), TEXT("Public"))
 			.Optional(TEXT("replication"), TEXT("string"), TEXT("Replication mode: none, multicast, server, client (default: none)"))
 			.Optional(TEXT("reliable"), TEXT("bool"), TEXT("Use reliable replication (default: false)"))
+			.Optional(TEXT("prototype_class"), TEXT("string"), TEXT("Class declaring a prototype UFunction whose signature seeds the new function's entry/result pins (native name e.g. AnimExecutionContextLibrary, /Script/Module.Class path, or Blueprint asset path). Requires prototype_function."))
+			.Optional(TEXT("prototype_function"), TEXT("string"), TEXT("Prototype function name on prototype_class (or a full /Script/Module.Class:Function path, in which case prototype_class may be omitted). Pins copy name, type, by-reference and const exactly. Errors if not found; never falls back to an empty signature."))
 			.Build());
 
 	Registry.RegisterAction(TEXT("blueprint"), TEXT("set_function_thread_safe"),
@@ -58,8 +64,30 @@ void FMonolithBlueprintGraphActions::RegisterActions(FMonolithToolRegistry& Regi
 			.Required(TEXT("name"), TEXT("string"), TEXT("Function name to remove"))
 			.Build());
 
+	Registry.RegisterAction(TEXT("blueprint"), TEXT("set_function_flags"),
+		TEXT("Edit flags and metadata on an existing Blueprint function graph: pure, const, Call In Editor, access specifier, category, description. Only the fields you pass change. Mirrors the My Blueprint details panel (function entry node extra flags + metadata, plus the skeleton UFunction) and marks the Blueprint structurally modified. Returns the resulting is_pure / is_const / call_in_editor / access."),
+		FMonolithActionHandler::CreateStatic(&HandleSetFunctionFlags),
+		FParamSchemaBuilder()
+			.RequiredAssetPath(TEXT("asset_path"), TEXT("Blueprint asset path"))
+			.Required(TEXT("function_name"), TEXT("string"), TEXT("Function graph name"), {TEXT("name")})
+			.Optional(TEXT("is_pure"), TEXT("bool"), TEXT("Set or clear BlueprintPure"))
+			.Optional(TEXT("is_const"), TEXT("bool"), TEXT("Set or clear Const (rejected on static functions)"))
+			.Optional(TEXT("call_in_editor"), TEXT("bool"), TEXT("Set or clear the 'Call In Editor' metadata"))
+			.Optional(TEXT("access"), TEXT("string"), TEXT("Access specifier: Public, Protected, or Private"))
+			.Optional(TEXT("category"), TEXT("string"), TEXT("Function category (empty string clears it)"))
+			.Optional(TEXT("description"), TEXT("string"), TEXT("Function tooltip/description (empty string clears it)"))
+			.Build());
+
+	Registry.RegisterAction(TEXT("blueprint"), TEXT("add_event_graph"),
+		TEXT("Add a new Event Graph (ubergraph page) to a Blueprint, like 'Add New > Event Graph' in the editor. The new page uses the same schema as the Blueprint's existing event graph. Returns graph_name."),
+		FMonolithActionHandler::CreateStatic(&HandleAddEventGraph),
+		FParamSchemaBuilder()
+			.RequiredAssetPath(TEXT("asset_path"), TEXT("Blueprint asset path"))
+			.Optional(TEXT("name"), TEXT("string"), TEXT("Event graph name (default: a unique 'NewEventGraph' name)"), {TEXT("graph_name")})
+			.Build());
+
 	Registry.RegisterAction(TEXT("blueprint"), TEXT("rename_function"),
-		TEXT("Rename an existing function graph in a Blueprint"),
+		TEXT("Rename an existing function graph in a Blueprint. Function flags (pure, const, access, ...) and metadata (Call In Editor, category, tooltip, thread safe) are preserved."),
 		FMonolithActionHandler::CreateStatic(&HandleRenameFunction),
 		FParamSchemaBuilder()
 			.RequiredAssetPath(TEXT("asset_path"), TEXT("Blueprint asset path"))
@@ -101,13 +129,33 @@ void FMonolithBlueprintGraphActions::RegisterActions(FMonolithToolRegistry& Regi
 			.Build());
 
 	Registry.RegisterAction(TEXT("blueprint"), TEXT("set_function_params"),
-		TEXT("Add input/output parameters to a Blueprint function"),
+		TEXT("Add input/output parameters to a Blueprint function (appends; use remove_function_param / reorder_function_params to remove or reorder). Inputs accept optional is_reference / is_const for by-reference and const-reference parameters. Call sites are refreshed so they show the new pins."),
 		FMonolithActionHandler::CreateStatic(&HandleSetFunctionParams),
 		FParamSchemaBuilder()
 			.RequiredAssetPath(TEXT("asset_path"), TEXT("Blueprint asset path"))
 			.Required(TEXT("function_name"), TEXT("string"), TEXT("Function graph name"))
-			.Optional(TEXT("inputs"), TEXT("array"), TEXT("Array of {name, type} objects for inputs"))
-			.Optional(TEXT("outputs"), TEXT("array"), TEXT("Array of {name, type} objects for outputs"))
+			.Optional(TEXT("inputs"), TEXT("array"), TEXT("Array of {name, type, is_reference?, is_const?} objects for inputs. is_reference=true makes the parameter pass-by-reference; is_const=true (requires is_reference) makes it a const reference, e.g. 'const FAnimUpdateContext&'"))
+			.Optional(TEXT("outputs"), TEXT("array"), TEXT("Array of {name, type} objects for outputs (is_reference / is_const are rejected on outputs)"))
+			.Build());
+
+	Registry.RegisterAction(TEXT("blueprint"), TEXT("remove_function_param"),
+		TEXT("Remove one input or output parameter from a Blueprint function. Mirrors the details panel: entry/result nodes are rebuilt, call sites in every loaded Blueprint are reconstructed, and call-site pins left orphaned by the removal (including linked ones that would fail compilation) are dropped. Outputs are removed from every return node. Returns call_sites_cleaned and, for inputs, dangling_parameter_nodes (Get/Set nodes of the removed parameter inside the function) plus linked_dangling_parameter_nodes (the connected subset, which blocks compilation; unconnected ones are ignored by the compiler)."),
+		FMonolithActionHandler::CreateStatic(&HandleRemoveFunctionParam),
+		FParamSchemaBuilder()
+			.RequiredAssetPath(TEXT("asset_path"), TEXT("Blueprint asset path"))
+			.Required(TEXT("function_name"), TEXT("string"), TEXT("Function graph name"))
+			.Required(TEXT("param_name"), TEXT("string"), TEXT("Parameter name (case-insensitive)"), {TEXT("param")})
+			.Optional(TEXT("direction"), TEXT("string"), TEXT("'input', 'output' or 'any' (inputs searched first)"), TEXT("any"))
+			.Build());
+
+	Registry.RegisterAction(TEXT("blueprint"), TEXT("reorder_function_params"),
+		TEXT("Reorder a Blueprint function's inputs or outputs. Names in 'order' move to the front in that order; unlisted parameters keep their relative order after them. Entry/result nodes and all call sites are rebuilt so the pin order matches. Returns the final order."),
+		FMonolithActionHandler::CreateStatic(&HandleReorderFunctionParams),
+		FParamSchemaBuilder()
+			.RequiredAssetPath(TEXT("asset_path"), TEXT("Blueprint asset path"))
+			.Required(TEXT("function_name"), TEXT("string"), TEXT("Function graph name"))
+			.Required(TEXT("order"), TEXT("array"), TEXT("Parameter names (strings) in the desired order"))
+			.Optional(TEXT("direction"), TEXT("string"), TEXT("'input' (default) or 'output'"), TEXT("input"))
 			.Build());
 
 	Registry.RegisterAction(TEXT("blueprint"), TEXT("implement_interface"),
@@ -167,6 +215,86 @@ void FMonolithBlueprintGraphActions::RegisterActions(FMonolithToolRegistry& Regi
 
 // --- add_function ---
 
+namespace
+{
+	/** Resolves a class from a native name (with or without U/A prefix), a /Script/ path, or a Blueprint asset path. */
+	UClass* MonolithGraphActionsResolvePrototypeClass(const FString& ClassName)
+	{
+		if (ClassName.IsEmpty())
+		{
+			return nullptr;
+		}
+		if (ClassName.Contains(TEXT("/")))
+		{
+			if (UClass* ByPath = FindObject<UClass>(nullptr, *ClassName))
+			{
+				return ByPath;
+			}
+			if (UClass* Loaded = LoadObject<UClass>(nullptr, *ClassName, nullptr, LOAD_NoWarn | LOAD_Quiet))
+			{
+				return Loaded;
+			}
+			if (UBlueprint* ProtoBP = LoadObject<UBlueprint>(nullptr, *ClassName, nullptr, LOAD_NoWarn | LOAD_Quiet))
+			{
+				return ProtoBP->GeneratedClass ? ProtoBP->GeneratedClass.Get() : ProtoBP->SkeletonGeneratedClass.Get();
+			}
+			return nullptr;
+		}
+		if (UClass* Found = FindFirstObject<UClass>(*ClassName, EFindFirstObjectOptions::NativeFirst))
+		{
+			return Found;
+		}
+		// Accept C++-style prefixed names (UFoo / AFoo -> Foo).
+		if (ClassName.Len() > 1 && (ClassName[0] == TEXT('U') || ClassName[0] == TEXT('A')) && FChar::IsUpper(ClassName[1]))
+		{
+			return FindFirstObject<UClass>(*ClassName.Mid(1), EFindFirstObjectOptions::NativeFirst);
+		}
+		return nullptr;
+	}
+
+	UFunction* MonolithGraphActionsResolvePrototypeFunction(const FString& ClassName, const FString& FuncName, FString& OutError)
+	{
+		if (FuncName.IsEmpty())
+		{
+			OutError = TEXT("prototype_class was given without prototype_function");
+			return nullptr;
+		}
+
+		// Full object path form: /Script/Module.Class:Function (or Class.Function).
+		if (ClassName.IsEmpty())
+		{
+			if (!FuncName.Contains(TEXT("/")))
+			{
+				OutError = TEXT("prototype_function needs prototype_class, or must be a full path like /Script/Module.Class:Function");
+				return nullptr;
+			}
+			UFunction* ByPath = FindObject<UFunction>(nullptr, *FuncName);
+			if (!ByPath)
+			{
+				ByPath = FindObject<UFunction>(nullptr, *FuncName.Replace(TEXT(":"), TEXT(".")));
+			}
+			if (!ByPath)
+			{
+				OutError = FString::Printf(TEXT("Prototype function not found: %s"), *FuncName);
+			}
+			return ByPath;
+		}
+
+		UClass* ProtoClass = MonolithGraphActionsResolvePrototypeClass(ClassName);
+		if (!ProtoClass)
+		{
+			OutError = FString::Printf(TEXT("Prototype class not found: %s"), *ClassName);
+			return nullptr;
+		}
+		UFunction* Func = ProtoClass->FindFunctionByName(FName(*FuncName));
+		if (!Func)
+		{
+			OutError = FString::Printf(TEXT("Prototype function '%s' not found on class %s"), *FuncName, *ProtoClass->GetPathName());
+		}
+		return Func;
+	}
+}
+
 FMonolithActionResult FMonolithBlueprintGraphActions::HandleAddFunction(const TSharedPtr<FJsonObject>& Params)
 {
 	FString AssetPath;
@@ -191,6 +319,26 @@ FMonolithActionResult FMonolithBlueprintGraphActions::HandleAddFunction(const TS
 		}
 	}
 
+	// Optional signature prototype. Resolved BEFORE creating the graph so a bad
+	// prototype leaves the Blueprint untouched; there is deliberately no fallback
+	// to the unseeded path.
+	FString PrototypeClassName, PrototypeFuncName;
+	Params->TryGetStringField(TEXT("prototype_class"), PrototypeClassName);
+	Params->TryGetStringField(TEXT("prototype_function"), PrototypeFuncName);
+	PrototypeClassName.TrimStartAndEndInline();
+	PrototypeFuncName.TrimStartAndEndInline();
+
+	UFunction* Prototype = nullptr;
+	if (!PrototypeClassName.IsEmpty() || !PrototypeFuncName.IsEmpty())
+	{
+		FString PrototypeError;
+		Prototype = MonolithGraphActionsResolvePrototypeFunction(PrototypeClassName, PrototypeFuncName, PrototypeError);
+		if (!Prototype)
+		{
+			return FMonolithActionResult::Error(PrototypeError);
+		}
+	}
+
 	UEdGraph* NewGraph = FBlueprintEditorUtils::CreateNewGraph(
 		BP, FName(*FuncName), UEdGraph::StaticClass(), UEdGraphSchema_K2::StaticClass());
 
@@ -199,7 +347,16 @@ FMonolithActionResult FMonolithBlueprintGraphActions::HandleAddFunction(const TS
 		return FMonolithActionResult::Error(FString::Printf(TEXT("Failed to create function graph: %s"), *FuncName));
 	}
 
-	FBlueprintEditorUtils::AddFunctionGraph<UClass>(BP, NewGraph, /*bIsUserCreated=*/true, nullptr);
+	if (Prototype)
+	{
+		// UFunction overload = copy-signature: entry/result get user-defined pins
+		// mirroring the prototype's parameters (incl. bIsReference / bIsConst).
+		FBlueprintEditorUtils::AddFunctionGraph<UFunction>(BP, NewGraph, /*bIsUserCreated=*/true, Prototype);
+	}
+	else
+	{
+		FBlueprintEditorUtils::AddFunctionGraph<UClass>(BP, NewGraph, /*bIsUserCreated=*/true, nullptr);
+	}
 
 	// Find the entry node to set metadata and flags
 	UK2Node_FunctionEntry* EntryNode = nullptr;
@@ -277,6 +434,41 @@ FMonolithActionResult FMonolithBlueprintGraphActions::HandleAddFunction(const TS
 	TSharedPtr<FJsonObject> Root = MakeShared<FJsonObject>();
 	Root->SetStringField(TEXT("graph_name"), NewGraph->GetName());
 	Root->SetNumberField(TEXT("node_count"), NewGraph->Nodes.Num());
+	if (Prototype)
+	{
+		Root->SetStringField(TEXT("prototype"), Prototype->GetPathName());
+
+		// Report the seeded parameters so callers can confirm ref/const flags.
+		TArray<TSharedPtr<FJsonValue>> ParamArr;
+		for (UEdGraphNode* Node : NewGraph->Nodes)
+		{
+			const UK2Node_EditablePinBase* Editable = Cast<UK2Node_EditablePinBase>(Node);
+			if (!Editable)
+			{
+				continue;
+			}
+			const bool bEntry = Node->IsA<UK2Node_FunctionEntry>();
+			for (const TSharedPtr<FUserPinInfo>& PinInfo : Editable->UserDefinedPins)
+			{
+				if (!PinInfo.IsValid())
+				{
+					continue;
+				}
+				TSharedPtr<FJsonObject> P = MakeShared<FJsonObject>();
+				P->SetStringField(TEXT("name"), PinInfo->PinName.ToString());
+				P->SetStringField(TEXT("direction"), bEntry ? TEXT("input") : TEXT("output"));
+				P->SetStringField(TEXT("category"), PinInfo->PinType.PinCategory.ToString());
+				if (const UObject* SubObj = PinInfo->PinType.PinSubCategoryObject.Get())
+				{
+					P->SetStringField(TEXT("sub_type"), SubObj->GetName());
+				}
+				P->SetBoolField(TEXT("is_reference"), PinInfo->PinType.bIsReference);
+				P->SetBoolField(TEXT("is_const"), PinInfo->PinType.bIsConst);
+				ParamArr.Add(MakeShared<FJsonValueObject>(P));
+			}
+		}
+		Root->SetArrayField(TEXT("params"), ParamArr);
+	}
 	return FMonolithActionResult::Success(Root);
 }
 
@@ -502,6 +694,42 @@ FMonolithActionResult FMonolithBlueprintGraphActions::HandleSetFunctionThreadSaf
 	return FMonolithActionResult::Success(Root);
 }
 
+// --- function entry / flag helpers (rename_function, set_function_flags) ---
+
+namespace
+{
+	UK2Node_FunctionEntry* MonolithGraphActionsFindFunctionEntry(UEdGraph* Graph)
+	{
+		if (!Graph)
+		{
+			return nullptr;
+		}
+		for (UEdGraphNode* Node : Graph->Nodes)
+		{
+			if (UK2Node_FunctionEntry* EntryNode = Cast<UK2Node_FunctionEntry>(Node))
+			{
+				return EntryNode;
+			}
+		}
+		return nullptr;
+	}
+
+	void MonolithGraphActionsWriteFunctionFlags(const UK2Node_FunctionEntry* EntryNode, const TSharedPtr<FJsonObject>& Out)
+	{
+		const uint32 Flags = (uint32)EntryNode->GetFunctionFlags();
+		Out->SetBoolField(TEXT("is_pure"), (Flags & FUNC_BlueprintPure) != 0);
+		Out->SetBoolField(TEXT("is_const"), (Flags & FUNC_Const) != 0);
+		Out->SetBoolField(TEXT("is_static"), (Flags & FUNC_Static) != 0);
+		Out->SetBoolField(TEXT("call_in_editor"), EntryNode->MetaData.bCallInEditor);
+		Out->SetBoolField(TEXT("thread_safe"), EntryNode->MetaData.bThreadSafe);
+
+		const TCHAR* AccessStr = TEXT("Public");
+		if (Flags & FUNC_Private)        AccessStr = TEXT("Private");
+		else if (Flags & FUNC_Protected) AccessStr = TEXT("Protected");
+		Out->SetStringField(TEXT("access"), AccessStr);
+	}
+}
+
 // --- rename_function ---
 
 FMonolithActionResult FMonolithBlueprintGraphActions::HandleRenameFunction(const TSharedPtr<FJsonObject>& Params)
@@ -546,11 +774,285 @@ FMonolithActionResult FMonolithBlueprintGraphActions::HandleRenameFunction(const
 		}
 	}
 
+	// Snapshot the entry node's user-facing flags and metadata so the rename
+	// cannot lose pure/const/access/CallInEditor/category/tooltip/thread-safe.
+	UK2Node_FunctionEntry* EntryNode = MonolithGraphActionsFindFunctionEntry(Graph);
+	const int32 SavedExtraFlags = EntryNode ? EntryNode->GetExtraFlags() : 0;
+	const FKismetUserDeclaredFunctionMetadata SavedMetaData =
+		EntryNode ? EntryNode->MetaData : FKismetUserDeclaredFunctionMetadata();
+
 	FBlueprintEditorUtils::RenameGraph(Graph, NewName);
+
+	// RenameGraph returns silently (leaving the old name) when the rename test fails.
+	if (Graph->GetName() != NewName)
+	{
+		return FMonolithActionResult::Error(FString::Printf(
+			TEXT("Rename of '%s' to '%s' was rejected (name collides with an existing object in the Blueprint)"),
+			*OldName, *NewName));
+	}
+
+	if (EntryNode)
+	{
+		EntryNode->Modify();
+		EntryNode->SetExtraFlags(SavedExtraFlags);
+		EntryNode->MetaData = SavedMetaData;
+		FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(BP);
+	}
 
 	TSharedPtr<FJsonObject> Root = MakeShared<FJsonObject>();
 	Root->SetStringField(TEXT("old_name"), OldName);
 	Root->SetStringField(TEXT("new_name"), Graph->GetName());
+	if (EntryNode)
+	{
+		MonolithGraphActionsWriteFunctionFlags(EntryNode, Root);
+	}
+	return FMonolithActionResult::Success(Root);
+}
+
+// --- set_function_flags ---
+// Edits pure / const / access / CallInEditor / category / tooltip on an existing function graph.
+// Mirrors FBlueprintGraphActionDetails (BlueprintDetailsCustomization.cpp): the entry node's
+// ExtraFlags and MetaData are the persistent source of truth, and the skeleton UFunction is
+// updated alongside so call sites see the new purity before the next compile.
+
+FMonolithActionResult FMonolithBlueprintGraphActions::HandleSetFunctionFlags(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	UBlueprint* BP = MonolithBlueprintInternal::LoadBlueprintFromParams(Params, AssetPath);
+	if (!BP)
+	{
+		return FMonolithActionResult::Error(FString::Printf(TEXT("Blueprint not found: %s"), *AssetPath));
+	}
+
+	FString FuncName;
+	if (!Params->TryGetStringField(TEXT("function_name"), FuncName) || FuncName.IsEmpty())
+	{
+		Params->TryGetStringField(TEXT("name"), FuncName);
+	}
+	if (FuncName.IsEmpty())
+	{
+		return FMonolithActionResult::Error(TEXT("Missing required parameter: function_name"));
+	}
+
+	UEdGraph* Graph = nullptr;
+	for (UEdGraph* G : BP->FunctionGraphs)
+	{
+		if (G && G->GetName() == FuncName)
+		{
+			Graph = G;
+			break;
+		}
+	}
+	if (!Graph)
+	{
+		return FMonolithActionResult::Error(FString::Printf(TEXT("Function not found: %s"), *FuncName));
+	}
+
+	UK2Node_FunctionEntry* EntryNode = MonolithGraphActionsFindFunctionEntry(Graph);
+	if (!EntryNode)
+	{
+		return FMonolithActionResult::Error(FString::Printf(
+			TEXT("No function entry node found in graph: %s"), *FuncName));
+	}
+
+	bool bSetPure = false, bPure = false;
+	bool bSetConst = false, bConst = false;
+	bool bSetCallInEditor = false, bCallInEditor = false;
+	bSetPure         = Params->TryGetBoolField(TEXT("is_pure"), bPure);
+	bSetConst        = Params->TryGetBoolField(TEXT("is_const"), bConst);
+	bSetCallInEditor = Params->TryGetBoolField(TEXT("call_in_editor"), bCallInEditor);
+
+	FString Access;
+	const bool bSetAccess = Params->TryGetStringField(TEXT("access"), Access) && !Access.IsEmpty();
+	FString Category;
+	const bool bSetCategory = Params->TryGetStringField(TEXT("category"), Category);
+	FString Description;
+	const bool bSetDescription = Params->TryGetStringField(TEXT("description"), Description);
+
+	if (!bSetPure && !bSetConst && !bSetCallInEditor && !bSetAccess && !bSetCategory && !bSetDescription)
+	{
+		return FMonolithActionResult::Error(TEXT(
+			"Nothing to change: pass at least one of is_pure, is_const, call_in_editor, access, category, description"));
+	}
+
+	if ((bSetPure || bSetConst || bSetAccess) && !EntryNode->IsEditable())
+	{
+		return FMonolithActionResult::Error(FString::Printf(
+			TEXT("Function '%s' has a non-editable signature (override or interface function); pure/const/access cannot be changed"),
+			*FuncName));
+	}
+
+	uint32 AccessFlag = 0;
+	if (bSetAccess)
+	{
+		if (Access.Equals(TEXT("Public"), ESearchCase::IgnoreCase))          AccessFlag = FUNC_Public;
+		else if (Access.Equals(TEXT("Protected"), ESearchCase::IgnoreCase))  AccessFlag = FUNC_Protected;
+		else if (Access.Equals(TEXT("Private"), ESearchCase::IgnoreCase))    AccessFlag = FUNC_Private;
+		else
+		{
+			return FMonolithActionResult::Error(FString::Printf(
+				TEXT("Invalid access '%s' (expected Public, Protected, or Private)"), *Access));
+		}
+	}
+
+	if (bSetConst && bConst && (EntryNode->GetFunctionFlags() & FUNC_Static))
+	{
+		return FMonolithActionResult::Error(FString::Printf(
+			TEXT("Function '%s' is static; static functions cannot be const"), *FuncName));
+	}
+
+	UFunction* SkeletonFunction = BP->SkeletonGeneratedClass
+		? BP->SkeletonGeneratedClass->FindFunctionByName(Graph->GetFName(), EIncludeSuperFlag::ExcludeSuper)
+		: nullptr;
+
+	const bool bWasPure = (EntryNode->GetFunctionFlags() & FUNC_BlueprintPure) != 0;
+
+	EntryNode->Modify();
+	if (SkeletonFunction)
+	{
+		SkeletonFunction->Modify();
+	}
+
+	uint32 ExtraFlags = (uint32)EntryNode->GetExtraFlags();
+	uint32 SetMask = 0;
+	uint32 ClearMask = 0;
+
+	if (bSetPure)
+	{
+		if (bPure) SetMask |= FUNC_BlueprintPure; else ClearMask |= FUNC_BlueprintPure;
+	}
+	if (bSetConst)
+	{
+		if (bConst) SetMask |= FUNC_Const; else ClearMask |= FUNC_Const;
+	}
+	if (bSetAccess)
+	{
+		ClearMask |= FUNC_AccessSpecifiers;
+		SetMask |= AccessFlag;
+	}
+
+	ExtraFlags = (ExtraFlags & ~ClearMask) | SetMask;
+	EntryNode->SetExtraFlags((int32)ExtraFlags);
+	if (SkeletonFunction)
+	{
+		SkeletonFunction->FunctionFlags &= (EFunctionFlags)~ClearMask;
+		SkeletonFunction->FunctionFlags |= (EFunctionFlags)SetMask;
+	}
+
+	if (bSetCallInEditor)
+	{
+		EntryNode->MetaData.bCallInEditor = bCallInEditor;
+	}
+	if (bSetCategory)
+	{
+		EntryNode->MetaData.Category = FText::FromString(Category);
+	}
+	if (bSetDescription)
+	{
+		EntryNode->MetaData.ToolTip = FText::FromString(Description);
+	}
+
+	FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(BP);
+
+	// A purity change adds or removes exec pins on this Blueprint's own call sites.
+	const bool bIsPureNow = (EntryNode->GetFunctionFlags() & FUNC_BlueprintPure) != 0;
+	int32 RefreshedCallSites = 0;
+	if (bIsPureNow != bWasPure)
+	{
+		TArray<UK2Node_CallFunction*> CallNodes;
+		FBlueprintEditorUtils::GetAllNodesOfClass<UK2Node_CallFunction>(BP, CallNodes);
+		for (UK2Node_CallFunction* CallNode : CallNodes)
+		{
+			if (CallNode && CallNode->FunctionReference.IsSelfContext() &&
+				CallNode->FunctionReference.GetMemberName() == Graph->GetFName())
+			{
+				CallNode->ReconstructNode();
+				++RefreshedCallSites;
+			}
+		}
+	}
+
+	TSharedPtr<FJsonObject> Root = MakeShared<FJsonObject>();
+	Root->SetStringField(TEXT("function_name"), FuncName);
+	MonolithGraphActionsWriteFunctionFlags(EntryNode, Root);
+	Root->SetStringField(TEXT("category"), EntryNode->MetaData.Category.ToString());
+	Root->SetStringField(TEXT("description"), EntryNode->MetaData.ToolTip.ToString());
+	if (RefreshedCallSites > 0)
+	{
+		Root->SetNumberField(TEXT("refreshed_call_sites"), RefreshedCallSites);
+	}
+	return FMonolithActionResult::Success(Root);
+}
+
+// --- add_event_graph ---
+// Mirrors FBlueprintEditor::NewDocument_OnClicked(CGT_NewEventGraph): CreateNewGraph +
+// AddUbergraphPage (which marks the Blueprint structurally modified).
+
+FMonolithActionResult FMonolithBlueprintGraphActions::HandleAddEventGraph(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	UBlueprint* BP = MonolithBlueprintInternal::LoadBlueprintFromParams(Params, AssetPath);
+	if (!BP)
+	{
+		return FMonolithActionResult::Error(FString::Printf(TEXT("Blueprint not found: %s"), *AssetPath));
+	}
+
+	if (!FBlueprintEditorUtils::DoesSupportEventGraphs(BP))
+	{
+		return FMonolithActionResult::Error(FString::Printf(
+			TEXT("Blueprint '%s' does not support event graphs (e.g. function libraries, interfaces, macro libraries)"),
+			*BP->GetName()));
+	}
+
+	FString RequestedName;
+	if (!Params->TryGetStringField(TEXT("name"), RequestedName) || RequestedName.IsEmpty())
+	{
+		Params->TryGetStringField(TEXT("graph_name"), RequestedName);
+	}
+
+	FName GraphName;
+	if (RequestedName.IsEmpty())
+	{
+		GraphName = FBlueprintEditorUtils::FindUniqueKismetName(BP, TEXT("NewEventGraph"));
+	}
+	else
+	{
+		FKismetNameValidator Validator(BP);
+		const EValidatorResult Result = Validator.IsValid(RequestedName);
+		if (Result != EValidatorResult::Ok)
+		{
+			return FMonolithActionResult::Error(FString::Printf(
+				TEXT("Invalid event graph name '%s': %s"),
+				*RequestedName, *INameValidatorInterface::GetErrorString(RequestedName, Result)));
+		}
+		GraphName = FName(*RequestedName);
+	}
+
+	// Reuse the schema of the existing event graph (AnimBPs use a K2 subclass).
+	TSubclassOf<UEdGraphSchema> SchemaClass = UEdGraphSchema_K2::StaticClass();
+	for (const UEdGraph* Existing : BP->UbergraphPages)
+	{
+		if (Existing && Existing->Schema)
+		{
+			SchemaClass = Existing->Schema;
+			break;
+		}
+	}
+
+	BP->Modify();
+	UEdGraph* NewGraph = FBlueprintEditorUtils::CreateNewGraph(BP, GraphName, UEdGraph::StaticClass(), SchemaClass);
+	if (!NewGraph)
+	{
+		return FMonolithActionResult::Error(FString::Printf(
+			TEXT("Failed to create event graph: %s"), *GraphName.ToString()));
+	}
+
+	FBlueprintEditorUtils::AddUbergraphPage(BP, NewGraph);
+
+	TSharedPtr<FJsonObject> Root = MakeShared<FJsonObject>();
+	Root->SetStringField(TEXT("graph_name"), NewGraph->GetName());
+	Root->SetStringField(TEXT("graph_type"), TEXT("event_graph"));
+	Root->SetNumberField(TEXT("event_graph_count"), BP->UbergraphPages.Num());
 	return FMonolithActionResult::Success(Root);
 }
 
@@ -772,6 +1274,133 @@ FMonolithActionResult FMonolithBlueprintGraphActions::HandleAddEventDispatcher(c
 	return FMonolithActionResult::Success(Root);
 }
 
+// --- function signature helpers (set_function_params, remove_function_param, reorder_function_params) ---
+
+namespace
+{
+	UEdGraph* MonolithGraphActionsFindFunctionGraph(UBlueprint* BP, const FString& FuncName)
+	{
+		for (UEdGraph* G : BP->FunctionGraphs)
+		{
+			if (G && G->GetName() == FuncName)
+			{
+				return G;
+			}
+		}
+		return nullptr;
+	}
+
+	FString MonolithGraphActionsListFunctionGraphs(UBlueprint* BP)
+	{
+		TArray<FString> Names;
+		for (UEdGraph* G : BP->FunctionGraphs)
+		{
+			if (G) Names.Add(G->GetName());
+		}
+		return Names.Num() > 0 ? FString::Join(Names, TEXT(", ")) : TEXT("(none)");
+	}
+
+	FString MonolithGraphActionsListUserPins(const UK2Node_EditablePinBase* Node)
+	{
+		TArray<FString> Names;
+		if (Node)
+		{
+			for (const TSharedPtr<FUserPinInfo>& Info : Node->UserDefinedPins)
+			{
+				if (Info.IsValid()) Names.Add(Info->PinName.ToString());
+			}
+		}
+		return Names.Num() > 0 ? FString::Join(Names, TEXT(", ")) : TEXT("(none)");
+	}
+
+	// Push a user-defined pin edit through the same path as the My Blueprint
+	// details panel (FBaseBlueprintGraphActionDetails::OnParamsChanged): rebuild
+	// the entry/result node without keeping orphans, then let the schema mark the
+	// Blueprint structurally modified and reconstruct every call site, macro
+	// instance and delegate node that uses the signature (FParamsChangedHelper).
+	void MonolithGraphActionsApplySignatureChange(UK2Node_EditablePinBase* Node)
+	{
+		if (!Node)
+		{
+			return;
+		}
+		const bool bPrevDisableOrphanSaving = Node->bDisableOrphanPinSaving;
+		Node->bDisableOrphanPinSaving = true;
+		Node->ReconstructNode();
+		Node->bDisableOrphanPinSaving = bPrevDisableOrphanSaving;
+
+		GetDefault<UEdGraphSchema_K2>()->HandleParameterDefaultValueChanged(Node);
+	}
+
+	// After a parameter is removed, the call-site reconstruct keeps the old pin as
+	// an orphan. A linked orphan is a compile error ("In use pin ... no longer
+	// exists"), so call sites of this function that carry an orphan for the removed
+	// parameter are rebuilt once more with orphan saving disabled. Covers every
+	// loaded Blueprint, matching FParamsChangedHelper's scope. Returns the number
+	// of call nodes cleaned.
+	int32 MonolithGraphActionsDropStaleCallSitePins(UBlueprint* BP, FName FuncName, FName ParamName,
+		TArray<TSharedPtr<FJsonValue>>& OutCallSites)
+	{
+		TArray<UK2Node_CallFunction*> ToRebuild;
+		for (TObjectIterator<UK2Node_CallFunction> It(RF_Transient | RF_ClassDefaultObject); It; ++It)
+		{
+			UK2Node_CallFunction* Call = *It;
+			if (!IsValid(Call) || !Call->GetOuter() || !Call->GetOuter()->IsA<UEdGraph>() || Call->FunctionReference.GetMemberName() != FuncName)
+			{
+				continue;
+			}
+
+			UBlueprint* OwnerBP = nullptr;
+			if (const UFunction* Target = Call->GetTargetFunction())
+			{
+				OwnerBP = UBlueprint::GetBlueprintFromClass(Target->GetOwnerClass());
+			}
+			else
+			{
+				OwnerBP = FBlueprintEditorUtils::FindBlueprintForNode(Call);
+			}
+			if (OwnerBP != BP)
+			{
+				continue;
+			}
+
+			for (const UEdGraphPin* Pin : Call->Pins)
+			{
+				if (!Pin || !Pin->bOrphanedPin) continue;
+				const UEdGraphPin* RootPin = Pin;
+				while (RootPin->ParentPin) RootPin = RootPin->ParentPin;
+				if (RootPin->PinName == ParamName)
+				{
+					ToRebuild.Add(Call);
+					break;
+				}
+			}
+		}
+
+		for (UK2Node_CallFunction* Call : ToRebuild)
+		{
+			Call->Modify();
+			const bool bPrev = Call->bDisableOrphanPinSaving;
+			Call->bDisableOrphanPinSaving = true;
+			Call->ReconstructNode();
+			Call->bDisableOrphanPinSaving = bPrev;
+
+			UBlueprint* CallerBP = FBlueprintEditorUtils::FindBlueprintForNode(Call);
+			if (CallerBP)
+			{
+				FBlueprintEditorUtils::MarkBlueprintAsModified(CallerBP);
+			}
+
+			TSharedPtr<FJsonObject> Site = MakeShared<FJsonObject>();
+			Site->SetStringField(TEXT("node_id"), Call->GetName());
+			Site->SetStringField(TEXT("graph"), Call->GetGraph()->GetName());
+			Site->SetStringField(TEXT("blueprint"), CallerBP ? CallerBP->GetPathName() : FString());
+			OutCallSites.Add(MakeShared<FJsonValueObject>(Site));
+		}
+		return ToRebuild.Num();
+	}
+}
+
 // --- set_function_params ---
 
 FMonolithActionResult FMonolithBlueprintGraphActions::HandleSetFunctionParams(const TSharedPtr<FJsonObject>& Params)
@@ -823,7 +1452,7 @@ FMonolithActionResult FMonolithBlueprintGraphActions::HandleSetFunctionParams(co
 	// typo'd type used to fall back to a silent bool pin — and a type error found
 	// mid-loop would otherwise leave the function with a partial pin set that a
 	// retry then duplicates.
-	auto ParsePinArray = [&Params](const TCHAR* FieldName, const TCHAR* Label,
+	auto ParsePinArray = [&Params](const TCHAR* FieldName, const TCHAR* Label, bool bAllowRefFlags,
 		TArray<TPair<FName, FEdGraphPinType>>& OutParsed, FString& OutError) -> bool
 	{
 		const TArray<TSharedPtr<FJsonValue>>* PinArray = nullptr;
@@ -851,6 +1480,29 @@ FMonolithActionResult FMonolithBlueprintGraphActions::HandleSetFunctionParams(co
 					Label, *PinName, *TypeStr, *TypeError);
 				return false;
 			}
+			// Optional pass-by-reference / const flags (FEdGraphPinType::bIsReference /
+			// bIsConst). Only meaningful on inputs (entry-node pins): a `const FFoo&`
+			// parameter is bIsReference + bIsConst. Outputs are already passed by
+			// reference by the compiler, so the flags are rejected there.
+			bool bIsReference = false;
+			bool bIsConstPin = false;
+			const bool bHasRef = (*PinObj)->TryGetBoolField(TEXT("is_reference"), bIsReference);
+			const bool bHasConst = (*PinObj)->TryGetBoolField(TEXT("is_const"), bIsConstPin);
+			if (!bAllowRefFlags && ((bHasRef && bIsReference) || (bHasConst && bIsConstPin)))
+			{
+				OutError = FString::Printf(TEXT("%s '%s': is_reference / is_const are only supported on inputs"),
+					Label, *PinName);
+				return false;
+			}
+			if (bIsConstPin && !bIsReference && !PinType.bIsReference)
+			{
+				OutError = FString::Printf(TEXT("%s '%s': is_const requires is_reference=true (Blueprint const parameters are const references)"),
+					Label, *PinName);
+				return false;
+			}
+			if (bHasRef)   PinType.bIsReference = bIsReference;
+			if (bHasConst) PinType.bIsConst = bIsConstPin;
+
 			OutParsed.Emplace(FName(*PinName), MoveTemp(PinType));
 		}
 		return true;
@@ -859,8 +1511,8 @@ FMonolithActionResult FMonolithBlueprintGraphActions::HandleSetFunctionParams(co
 	TArray<TPair<FName, FEdGraphPinType>> NewInputs;
 	TArray<TPair<FName, FEdGraphPinType>> NewOutputs;
 	FString ParseError;
-	if (!ParsePinArray(TEXT("inputs"), TEXT("Input"), NewInputs, ParseError) ||
-		!ParsePinArray(TEXT("outputs"), TEXT("Output"), NewOutputs, ParseError))
+	if (!ParsePinArray(TEXT("inputs"), TEXT("Input"), /*bAllowRefFlags=*/true, NewInputs, ParseError) ||
+		!ParsePinArray(TEXT("outputs"), TEXT("Output"), /*bAllowRefFlags=*/false, NewOutputs, ParseError))
 	{
 		return FMonolithActionResult::Error(ParseError);
 	}
@@ -903,12 +1555,327 @@ FMonolithActionResult FMonolithBlueprintGraphActions::HandleSetFunctionParams(co
 		return FMonolithActionResult::Error(TEXT("No valid inputs or outputs provided"));
 	}
 
+	// Rebuild the signature nodes and refresh every call site (issue #162), the
+	// same path the details panel takes when a parameter is added.
+	if (InputsAdded > 0)
+	{
+		MonolithGraphActionsApplySignatureChange(EntryNode);
+	}
+	if (OutputsAdded > 0 && ResultNode)
+	{
+		MonolithGraphActionsApplySignatureChange(ResultNode);
+	}
 	FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(BP);
 
 	TSharedPtr<FJsonObject> Root = MakeShared<FJsonObject>();
 	Root->SetStringField(TEXT("function_name"), FuncName);
 	Root->SetNumberField(TEXT("inputs_added"), InputsAdded);
 	Root->SetNumberField(TEXT("outputs_added"), OutputsAdded);
+	return FMonolithActionResult::Success(Root);
+}
+
+// --- remove_function_param ---
+
+FMonolithActionResult FMonolithBlueprintGraphActions::HandleRemoveFunctionParam(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	UBlueprint* BP = MonolithBlueprintInternal::LoadBlueprintFromParams(Params, AssetPath);
+	if (!BP)
+	{
+		return FMonolithActionResult::Error(FString::Printf(TEXT("Blueprint not found: %s"), *AssetPath));
+	}
+
+	const FString FuncName = Params->GetStringField(TEXT("function_name"));
+	const FString ParamNameStr = Params->GetStringField(TEXT("param_name"));
+	if (FuncName.IsEmpty()) return FMonolithActionResult::Error(TEXT("Missing required parameter: function_name"));
+	if (ParamNameStr.IsEmpty()) return FMonolithActionResult::Error(TEXT("Missing required parameter: param_name"));
+
+	FString Direction = TEXT("any");
+	Params->TryGetStringField(TEXT("direction"), Direction);
+	Direction = Direction.ToLower();
+	if (Direction != TEXT("any") && Direction != TEXT("input") && Direction != TEXT("output"))
+	{
+		return FMonolithActionResult::Error(FString::Printf(TEXT("Invalid direction '%s'. Use 'input', 'output' or 'any'."), *Direction));
+	}
+
+	UEdGraph* Graph = MonolithGraphActionsFindFunctionGraph(BP, FuncName);
+	if (!Graph)
+	{
+		return FMonolithActionResult::Error(FString::Printf(TEXT("Function not found: %s. Function graphs: %s"),
+			*FuncName, *MonolithGraphActionsListFunctionGraphs(BP)));
+	}
+
+	UK2Node_FunctionEntry* EntryNode = MonolithGraphActionsFindFunctionEntry(Graph);
+	UK2Node_FunctionResult* FirstResult = nullptr;
+	for (UEdGraphNode* Node : Graph->Nodes)
+	{
+		FirstResult = Cast<UK2Node_FunctionResult>(Node);
+		if (FirstResult) break;
+	}
+	if (!EntryNode)
+	{
+		return FMonolithActionResult::Error(FString::Printf(TEXT("No FunctionEntry node found in: %s"), *FuncName));
+	}
+
+	// Case-insensitive match against the declared parameters, resolving the
+	// stored spelling so FName comparisons downstream use the real name.
+	auto FindUserPin = [&ParamNameStr](const UK2Node_EditablePinBase* Node) -> TSharedPtr<FUserPinInfo>
+	{
+		if (!Node) return nullptr;
+		for (const TSharedPtr<FUserPinInfo>& Info : Node->UserDefinedPins)
+		{
+			if (Info.IsValid() && Info->PinName.ToString().Equals(ParamNameStr, ESearchCase::IgnoreCase))
+			{
+				return Info;
+			}
+		}
+		return nullptr;
+	};
+
+	TSharedPtr<FUserPinInfo> InputInfo;
+	TSharedPtr<FUserPinInfo> OutputInfo;
+	if (Direction != TEXT("output"))
+	{
+		InputInfo = FindUserPin(EntryNode);
+	}
+	if (Direction != TEXT("input") && !InputInfo.IsValid())
+	{
+		OutputInfo = FindUserPin(FirstResult);
+	}
+	if (!InputInfo.IsValid() && !OutputInfo.IsValid())
+	{
+		return FMonolithActionResult::Error(FString::Printf(
+			TEXT("Parameter '%s' not found on function '%s' (direction: %s). Inputs: %s. Outputs: %s."),
+			*ParamNameStr, *FuncName, *Direction,
+			*MonolithGraphActionsListUserPins(EntryNode), *MonolithGraphActionsListUserPins(FirstResult)));
+	}
+
+	const bool bIsInput = InputInfo.IsValid();
+	const FName ParamName = bIsInput ? InputInfo->PinName : OutputInfo->PinName;
+
+	// Get/Set nodes bound to the input inside the function (local member scope,
+	// no guid -- see add_node VariableGet, issue #159) become invalid once the
+	// parameter is gone. Like the editor, they are left in place and reported.
+	TArray<TSharedPtr<FJsonValue>> DanglingVarNodes;
+	TArray<TSharedPtr<FJsonValue>> LinkedDanglingVarNodes;
+	if (bIsInput)
+	{
+		for (UEdGraphNode* Node : Graph->Nodes)
+		{
+			const UK2Node_Variable* VarNode = Cast<UK2Node_Variable>(Node);
+			if (VarNode && VarNode->VariableReference.IsLocalScope() &&
+				VarNode->VariableReference.GetMemberName() == ParamName &&
+				!VarNode->VariableReference.GetMemberGuid().IsValid())
+			{
+				DanglingVarNodes.Add(MakeShared<FJsonValueString>(VarNode->GetName()));
+				// Unconnected Get/Set nodes are pruned before compile and are harmless;
+				// only connected ones reference the missing parameter in compiled code.
+				const bool bWired = VarNode->Pins.ContainsByPredicate([](const UEdGraphPin* Pin)
+				{
+					return Pin && Pin->LinkedTo.Num() > 0;
+				});
+				if (bWired)
+				{
+					LinkedDanglingVarNodes.Add(MakeShared<FJsonValueString>(VarNode->GetName()));
+				}
+			}
+		}
+	}
+
+	if (bIsInput)
+	{
+		EntryNode->Modify();
+		EntryNode->RemoveUserDefinedPinByName(ParamName);
+		MonolithGraphActionsApplySignatureChange(EntryNode);
+	}
+	else
+	{
+		// Every return node of the function carries the same outputs; the details
+		// panel edits all of them together (GatherAllResultNodes).
+		for (UK2Node_FunctionResult* ResultNode : FirstResult->GetAllResultNodes())
+		{
+			if (!ResultNode) continue;
+			ResultNode->Modify();
+			ResultNode->RemoveUserDefinedPinByName(ParamName);
+			MonolithGraphActionsApplySignatureChange(ResultNode);
+		}
+	}
+
+	TArray<TSharedPtr<FJsonValue>> CleanedCallSites;
+	MonolithGraphActionsDropStaleCallSitePins(BP, FName(*FuncName), ParamName, CleanedCallSites);
+
+	FBlueprintEditorUtils::MarkBlueprintAsModified(BP);
+
+	TSharedPtr<FJsonObject> Root = MakeShared<FJsonObject>();
+	Root->SetStringField(TEXT("function_name"), FuncName);
+	Root->SetStringField(TEXT("removed_param"), ParamName.ToString());
+	Root->SetStringField(TEXT("direction"), bIsInput ? TEXT("input") : TEXT("output"));
+	Root->SetStringField(TEXT("inputs"), MonolithGraphActionsListUserPins(EntryNode));
+	Root->SetStringField(TEXT("outputs"), MonolithGraphActionsListUserPins(FirstResult));
+	Root->SetArrayField(TEXT("call_sites_cleaned"), CleanedCallSites);
+	if (DanglingVarNodes.Num() > 0)
+	{
+		Root->SetArrayField(TEXT("dangling_parameter_nodes"), DanglingVarNodes);
+		Root->SetArrayField(TEXT("linked_dangling_parameter_nodes"), LinkedDanglingVarNodes);
+		if (LinkedDanglingVarNodes.Num() > 0)
+		{
+			Root->SetStringField(TEXT("warning"), FString::Printf(
+				TEXT("%d of %d Get/Set node(s) for the removed parameter are still connected (listed in linked_dangling_parameter_nodes); the function will not compile until they are removed with remove_node or rewired. Unconnected ones are ignored by the compiler."),
+				LinkedDanglingVarNodes.Num(), DanglingVarNodes.Num()));
+		}
+		else
+		{
+			Root->SetStringField(TEXT("warning"),
+				TEXT("Unconnected Get/Set nodes for the removed parameter remain in the function graph. They do not affect compilation; remove them with remove_node to tidy the graph."));
+		}
+	}
+	return FMonolithActionResult::Success(Root);
+}
+
+// --- reorder_function_params ---
+
+FMonolithActionResult FMonolithBlueprintGraphActions::HandleReorderFunctionParams(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	UBlueprint* BP = MonolithBlueprintInternal::LoadBlueprintFromParams(Params, AssetPath);
+	if (!BP)
+	{
+		return FMonolithActionResult::Error(FString::Printf(TEXT("Blueprint not found: %s"), *AssetPath));
+	}
+
+	const FString FuncName = Params->GetStringField(TEXT("function_name"));
+	if (FuncName.IsEmpty()) return FMonolithActionResult::Error(TEXT("Missing required parameter: function_name"));
+
+	FString Direction = TEXT("input");
+	Params->TryGetStringField(TEXT("direction"), Direction);
+	Direction = Direction.ToLower();
+	if (Direction == TEXT("inputs")) Direction = TEXT("input");
+	if (Direction == TEXT("outputs")) Direction = TEXT("output");
+	if (Direction != TEXT("input") && Direction != TEXT("output"))
+	{
+		return FMonolithActionResult::Error(FString::Printf(TEXT("Invalid direction '%s'. Use 'input' or 'output'."), *Direction));
+	}
+
+	const TArray<TSharedPtr<FJsonValue>>* OrderArray = nullptr;
+	if (!Params->TryGetArrayField(TEXT("order"), OrderArray) || !OrderArray || OrderArray->Num() == 0)
+	{
+		return FMonolithActionResult::Error(TEXT("Missing required parameter: order (array of parameter names)"));
+	}
+
+	UEdGraph* Graph = MonolithGraphActionsFindFunctionGraph(BP, FuncName);
+	if (!Graph)
+	{
+		return FMonolithActionResult::Error(FString::Printf(TEXT("Function not found: %s. Function graphs: %s"),
+			*FuncName, *MonolithGraphActionsListFunctionGraphs(BP)));
+	}
+
+	TArray<UK2Node_EditablePinBase*> TargetNodes;
+	if (Direction == TEXT("input"))
+	{
+		if (UK2Node_FunctionEntry* EntryNode = MonolithGraphActionsFindFunctionEntry(Graph))
+		{
+			TargetNodes.Add(EntryNode);
+		}
+	}
+	else
+	{
+		for (UEdGraphNode* Node : Graph->Nodes)
+		{
+			if (UK2Node_FunctionResult* ResultNode = Cast<UK2Node_FunctionResult>(Node))
+			{
+				for (UK2Node_FunctionResult* R : ResultNode->GetAllResultNodes())
+				{
+					if (R) TargetNodes.AddUnique(R);
+				}
+				break;
+			}
+		}
+	}
+	if (TargetNodes.Num() == 0)
+	{
+		return FMonolithActionResult::Error(FString::Printf(TEXT("Function '%s' has no %s node"),
+			*FuncName, Direction == TEXT("input") ? TEXT("entry") : TEXT("result")));
+	}
+
+	// Names listed move to the front in the given order; unlisted parameters
+	// keep their relative order after them.
+	const UK2Node_EditablePinBase* Reference = TargetNodes[0];
+	TArray<FName> RequestedOrder;
+	for (const TSharedPtr<FJsonValue>& Val : *OrderArray)
+	{
+		FString Name;
+		if (!Val.IsValid() || !Val->TryGetString(Name) || Name.IsEmpty())
+		{
+			return FMonolithActionResult::Error(TEXT("order must be an array of non-empty parameter name strings"));
+		}
+		FName Resolved = NAME_None;
+		for (const TSharedPtr<FUserPinInfo>& Info : Reference->UserDefinedPins)
+		{
+			if (Info.IsValid() && Info->PinName.ToString().Equals(Name, ESearchCase::IgnoreCase))
+			{
+				Resolved = Info->PinName;
+				break;
+			}
+		}
+		if (Resolved.IsNone())
+		{
+			return FMonolithActionResult::Error(FString::Printf(TEXT("Parameter '%s' is not an %s of '%s'. Current %ss: %s"),
+				*Name, *Direction, *FuncName, *Direction, *MonolithGraphActionsListUserPins(Reference)));
+		}
+		if (RequestedOrder.Contains(Resolved))
+		{
+			return FMonolithActionResult::Error(FString::Printf(TEXT("Parameter '%s' is listed more than once in order"), *Name));
+		}
+		RequestedOrder.Add(Resolved);
+	}
+
+	bool bChanged = false;
+	for (UK2Node_EditablePinBase* Node : TargetNodes)
+	{
+		TArray<TSharedPtr<FUserPinInfo>> Reordered;
+		for (const FName& Name : RequestedOrder)
+		{
+			for (const TSharedPtr<FUserPinInfo>& Info : Node->UserDefinedPins)
+			{
+				if (Info.IsValid() && Info->PinName == Name)
+				{
+					Reordered.Add(Info);
+					break;
+				}
+			}
+		}
+		for (const TSharedPtr<FUserPinInfo>& Info : Node->UserDefinedPins)
+		{
+			if (!Reordered.Contains(Info))
+			{
+				Reordered.Add(Info);
+			}
+		}
+		if (Reordered == Node->UserDefinedPins)
+		{
+			continue;
+		}
+		Node->Modify();
+		Node->UserDefinedPins = MoveTemp(Reordered);
+		MonolithGraphActionsApplySignatureChange(Node);
+		bChanged = true;
+	}
+
+	if (bChanged)
+	{
+		FBlueprintEditorUtils::MarkBlueprintAsModified(BP);
+	}
+
+	TSharedPtr<FJsonObject> Root = MakeShared<FJsonObject>();
+	Root->SetStringField(TEXT("function_name"), FuncName);
+	Root->SetStringField(TEXT("direction"), Direction);
+	Root->SetBoolField(TEXT("changed"), bChanged);
+	TArray<TSharedPtr<FJsonValue>> FinalOrder;
+	for (const TSharedPtr<FUserPinInfo>& Info : TargetNodes[0]->UserDefinedPins)
+	{
+		if (Info.IsValid()) FinalOrder.Add(MakeShared<FJsonValueString>(Info->PinName.ToString()));
+	}
+	Root->SetArrayField(TEXT("order"), FinalOrder);
 	return FMonolithActionResult::Success(Root);
 }
 
