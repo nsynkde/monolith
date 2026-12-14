@@ -15,6 +15,7 @@
 #include "MonolithMeshTechArtActions.h"
 #include "MonolithMeshHorrorDesignActions.h"
 #include "MonolithMeshAdvancedLevelActions.h"
+#include "MonolithMeshLevelInstanceActions.h" // NSYNK
 #include "MonolithMeshContextPropActions.h"
 #include "MonolithMeshPresetActions.h"
 #include "MonolithMeshEncounterActions.h"
@@ -69,6 +70,7 @@ void FMonolithMeshModule::StartupModule()
 	FMonolithMeshTechArtActions::RegisterActions(FMonolithToolRegistry::Get());
 	FMonolithMeshHorrorDesignActions::RegisterActions(FMonolithToolRegistry::Get());
 	FMonolithMeshAdvancedLevelActions::RegisterActions(FMonolithToolRegistry::Get());
+	FMonolithMeshLevelInstanceActions::RegisterActions(FMonolithToolRegistry::Get()); // NSYNK
 	FMonolithMeshContextPropActions::RegisterActions(FMonolithToolRegistry::Get());
 	FMonolithMeshPresetActions::RegisterActions(FMonolithToolRegistry::Get());
 	FMonolithMeshEncounterActions::RegisterActions(FMonolithToolRegistry::Get());
