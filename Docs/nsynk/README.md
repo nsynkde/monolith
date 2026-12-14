@@ -1,0 +1,30 @@
+# NSYNK additions to Monolith
+
+This repository is NSYNK's fork of [Monolith](https://github.com/tumourlove/monolith) (`origin` = `nsynkde/monolith`, `upstream` = `tumourlove/monolith`). Everything about *working with Unreal through Monolith* at NSYNK lives here: the plugin changes, the agent command line, the editor-Python helpers and the knowledge agents need. Project-specific how-to (a project's Blueprints, materials, render recipes) stays in that project's own internal docs.
+
+Decided on 2026-12-14: Unreal projects use a clone of this repository as `Plugins/Monolith`, replacing the plain plugin copy. The tools below then sit at `Plugins/Monolith/Scripts/nsynk/`.
+
+## What NSYNK adds
+
+| Where | What |
+|---|---|
+| `Scripts/nsynk/mono.py` | Token-lean command line for agents: action signatures from a cache, compact results, editor Python, saving exact packages. [Agent guide](AGENT_GUIDE.md) |
+| `Scripts/nsynk/mono_helpers.py` | Helpers for editor scripts run through `mono.py py` (`out()`, `save()`, actor/component lookup). |
+| `Scripts/nsynk/monolith_actions.txt` | Signature cache for `mono.py sig`; rebuilt by `mono.py refresh` after a Monolith update. |
+| `Source/MonolithMesh/.../MonolithMeshLevelInstanceActions.*` | Dialog-free `mesh.level_instance_*` actions (on `nsynk/main`, from `nsynk/level-instance-actions`). [Level Instance actions](LEVEL_INSTANCE_ACTIONS.md) |
+
+## Pages
+
+- [Agent guide](AGENT_GUIDE.md) — setup, `mono.py`, rules for agents working in someone's open editor.
+- [Editor Python and Monolith gotchas](EDITOR_PYTHON_GOTCHAS.md) — traps found in production, with the workaround.
+- [Level Instance actions](LEVEL_INSTANCE_ACTIONS.md) — `mesh.level_instance_*` reference and rules.
+
+## Branches
+
+- `nsynk/main` — NSYNK's main branch, the one projects clone: upstream plus NSYNK's changes and this folder and `Scripts/nsynk/`. Keep NSYNK files inside `Scripts/nsynk/` and `Docs/nsynk/`, so merging upstream stays conflict-free.
+- `master` — an untouched mirror of upstream `master`; never commit to it. Bring upstream releases into `nsynk/main` with a merge (as for 0.25.0).
+- `nsynk/level-instance-actions` — where the Level Instance actions (C++) were written; merged into `nsynk/main` together with upstream 0.25.0 on 2026-12-14. Upstream's own fix for function-input getters (#159) replaced the branch's equivalent fix.
+
+## History
+
+- 2026-12-14: tools and knowledge moved here from an NSYNK production project, where they lived inside the project's own repository, and from that project's internal docs on the Level Instance tools. `mono.py` now finds the project by looking for a `.uproject` above itself or the current folder (or `MONO_PROJECT`), and puts its own folder on the editor's Python path so `from mono_helpers import *` works without a copy in `Content/Python`.
