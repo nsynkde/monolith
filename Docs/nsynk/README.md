@@ -11,6 +11,7 @@ Decided on 2026-12-14: Unreal projects use a clone of this repository as `Plugin
 | `Scripts/nsynk/mono.py` | Token-lean command line for agents: action signatures from a cache, compact results, editor Python, saving exact packages. [Agent guide](AGENT_GUIDE.md) |
 | `Scripts/nsynk/mono_helpers.py` | Helpers for editor scripts run through `mono.py py` (`out()`, `save()`, actor/component lookup). |
 | `Scripts/nsynk/monolith_actions.txt` | Signature cache for `mono.py sig`; rebuilt by `mono.py refresh` after a Monolith update. |
+| `Scripts/nsynk/graph/` | "Make `<asset>` human readable": graph design rules, layout generator, checker, renderer and behaviour check in one command. [Operation](MAKE_HUMAN_READABLE.md) |
 | `Source/MonolithMesh/.../MonolithMeshLevelInstanceActions.*` | Dialog-free `mesh.level_instance_*` actions (on `nsynk/main`, from `nsynk/level-instance-actions`). [Level Instance actions](LEVEL_INSTANCE_ACTIONS.md) |
 
 ## Pages
@@ -18,6 +19,7 @@ Decided on 2026-12-14: Unreal projects use a clone of this repository as `Plugin
 - [Agent guide](AGENT_GUIDE.md) — setup, `mono.py`, rules for agents working in someone's open editor.
 - [Editor Python and Monolith gotchas](EDITOR_PYTHON_GOTCHAS.md) — traps found in production, with the workaround.
 - [Level Instance actions](LEVEL_INSTANCE_ACTIONS.md) — `mesh.level_instance_*` reference and rules.
+- [Make <asset> human readable](MAKE_HUMAN_READABLE.md) — the graph design rules and the operation that applies them.
 
 ## Branches
 
@@ -26,5 +28,7 @@ Decided on 2026-12-14: Unreal projects use a clone of this repository as `Plugin
 - `nsynk/level-instance-actions` — where the Level Instance actions (C++) were written; merged into `nsynk/main` together with upstream 0.25.0 on 2026-12-14. Upstream's own fix for function-input getters (#159) replaced the branch's equivalent fix.
 
 ## History
+
+- 2026-12-15: "make <asset> human readable" operation and `Scripts/nsynk/graph/`; the graph design rules moved here from the CBRE project's developer docs.
 
 - 2026-12-14: tools and knowledge moved here from an NSYNK production project, where they lived inside the project's own repository, and from that project's internal docs on the Level Instance tools. `mono.py` now finds the project by looking for a `.uproject` above itself or the current folder (or `MONO_PROJECT`), and puts its own folder on the editor's Python path so `from mono_helpers import *` works without a copy in `Content/Python`.
