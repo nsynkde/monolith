@@ -10,6 +10,7 @@ Decided on 2026-12-14: Unreal projects use a clone of this repository as `Plugin
 |---|---|
 | `Scripts/nsynk/mono.py` | Token-lean command line for agents: action signatures from a cache, compact results, editor Python, saving exact packages. [Agent guide](agent-guide.md) |
 | `Scripts/nsynk/uepy`, `uepy.cmd` | Runs any of these tools with the project engine's bundled Python (Git Bash / PowerShell). [Agent guide](agent-guide.md) |
+| `Scripts/nsynk/mi_overrides.py` | Lists material instance overrides equal to the parent's value and removes them (`clear`). [Agent guide](agent-guide.md) |
 | `Scripts/nsynk/mono_helpers.py` | Helpers for editor scripts run through `mono.py py` (`out()`, `save()`, actor/component lookup). |
 | `Scripts/nsynk/monolith_actions.txt` | Signature cache for `mono.py sig`; rebuilt by `mono.py refresh` after a Monolith update. |
 | `Scripts/nsynk/graph/` | "Make `<asset>` human readable": graph design rules, layout generator, checker, renderer and behaviour check in one command. [Operation](make-human-readable.md) |
@@ -31,6 +32,8 @@ Decided on 2026-12-14: Unreal projects use a clone of this repository as `Plugin
 - `nsynk/level-instance-actions` — where the Level Instance actions (C++) were written; merged into `nsynk/main` together with upstream 0.25.0 on 2026-12-14. Upstream's own fix for function-input getters (#159) replaced the branch's equivalent fix.
 
 ## History
+
+- 2026-12-15: material rules from Miro Hlava: material instances override only what differs from the parent (`mi_overrides.py`); Get/SetMaterialAttributes instead of Break/Make (human-readable rule); perceptual curve on generative masks (agent guide, craft notes).
 
 - 2026-12-15: doc files renamed to lowercase-dash-separated names (`AGENT_GUIDE.md` → `agent-guide.md` etc.; the upper case had been copied from upstream's `Docs/`).
 

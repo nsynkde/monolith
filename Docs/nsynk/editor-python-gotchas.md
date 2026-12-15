@@ -20,6 +20,7 @@ Traps found in NSYNK production work (UE 5.8, December 2026), each with what to 
 
 - `material.build_material_graph`: MaterialFunctionCall pins don't exist yet while wiring; connect them afterwards. CollectionParameter nodes get ParameterId 0 and read the default: set the parameter name to another value and back.
 - Named reroutes can't be wired from Python (the declaration is protected); use plain reroutes.
+- `GetMaterialAttributes` / `SetMaterialAttributes`: setting `attribute_get_types` / `attribute_set_types` from Python (or Monolith `set_expression_property`) does not add the pins; the node rebuilds them only in the open graph editor. Set the pin arrays too, with Monolith `set_expression_property`: `Outputs` = `((OutputName="MaterialAttributes"),(OutputName="BaseColor"),...)` on Get, `Inputs` = `((InputName="MaterialAttributes"),(InputName="BaseColor"),...)` on Set (this clears the Set node's wires; reconnect them), then wire by those names. Never save a Get node whose output count isn't attribute count + 1: loading it trips an engine assert. Attribute GUIDs: `FMaterialAttributeDefinitionMap::InitializeAttributeMap` in the engine source (2026-12-15).
 
 ## Lights, capture, rendering
 

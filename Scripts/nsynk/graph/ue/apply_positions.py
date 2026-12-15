@@ -7,7 +7,7 @@ import json, sys, unreal
 asset, posfile = sys.argv[1], sys.argv[2]
 m = unreal.load_asset(asset)
 unreal.get_editor_subsystem(unreal.AssetEditorSubsystem).close_all_editors_for_asset(m)
-ex = {e.get_name(): e for e in unreal.MaterialEditingLibrary.get_material_expressions(m)}
+ex = {e.get_name(): e for e in (unreal.MaterialEditingLibrary.get_material_function_expressions(m) if isinstance(m, unreal.MaterialFunctionInterface) else unreal.MaterialEditingLibrary.get_material_expressions(m))}
 pos = json.load(open(posfile, encoding="utf-8"))
 moved, unknown = 0, []
 for k, (x, y) in pos.items():

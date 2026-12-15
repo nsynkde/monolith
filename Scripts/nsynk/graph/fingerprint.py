@@ -21,7 +21,7 @@ def trees(conn, props):
             (_, f, o), = ins[e]
             return tree(f, o)
         kids = sorted(ins.get(e, []))
-        return "%s[%d](%s)" % (lab, oi, ",".join("%s:%s" % (i, tree(f, o)) for i, f, o in kids))
+        return "%s[%s](%s)" % (lab, oi, ",".join("%s:%s" % (i, tree(f, o)) for i, f, o in kids))
     return {mo["property"]: tree(mo["expression"], mo["output_index"]) for mo in conn["material_outputs"]}
 
 

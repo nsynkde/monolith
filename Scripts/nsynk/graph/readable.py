@@ -1,4 +1,4 @@
-r"""make <asset> human readable — one command for the NSYNK graph readability operation (materials).
+r"""make <asset> human readable — one command for the NSYNK graph readability operation (materials and material functions; functions need --stats).
 See Docs/nsynk/make-human-readable.md for the rules and the full workflow.
 
     python readable.py <asset> plan                # export, fingerprint, generate layout, check + render (no change)
@@ -57,7 +57,16 @@ def export(asset, out):
 def snapshot(asset, d, tag):
     conn = os.path.join(d, tag + "_conn.json")
     props = os.path.join(d, tag + "_props.json")
-    mono_cli("call", "material", "get_full_connection_graph", json.dumps({"asset_path": asset}), "--save", conn)
+    if is_function(asset):
+        raw = conn + ".export.json"
+        mono_cli("call", "material", "export_function_graph", json.dumps({"asset_path": asset, "include_properties": False}), "--save", raw)
+        g = json.load(open(raw, encoding="utf-8"))
+        json.dump({"connections": [{"from": c["from"], "from_output_index": c.get("from_pin") or "", "to": c["to"], "to_input": c.get("to_pin") or ""}
+                                   for c in g["connections"]],
+                   "material_outputs": [{"property": o["name"], "expression": o["id"], "output_index": 0} for o in g["outputs"]]},
+                  open(conn, "w", encoding="utf-8"))
+    else:
+        mono_cli("call", "material", "get_full_connection_graph", json.dumps({"asset_path": asset}), "--save", conn)
     py("material_props.py", asset, props)
     return fingerprint.hashes(json.load(open(conn, encoding="utf-8")), json.load(open(props, encoding="utf-8")))
 
@@ -77,6 +86,19 @@ def render(geo, d, tag, props, positions=None):
     return png
 
 
+_FUNC = {}
+
+
+def is_function(asset):
+    if asset not in _FUNC:
+        res = mono_cli("py", "import unreal\nprint(isinstance(unreal.load_asset('%s'), unreal.MaterialFunctionInterface))" % asset)
+        _FUNC[asset] = res.splitlines()[-1].strip() == "True"
+    return _FUNC[asset]
+
+
+STATS_ASSETS = []  # --stats a,b: instances compiled for the check instead of the asset's own MI_ referencers
+
+
 def instances(asset):
     """Material instances that reference the asset (looked up fresh, so moved assets are found)."""
     res = mono_cli("py", "import unreal,json\nr=unreal.AssetRegistryHelpers.get_asset_registry()\n"
@@ -88,7 +110,8 @@ def instances(asset):
 def stats(asset):
     """Compile stats of the asset and its instances, keyed by asset name."""
     out = {}
-    for a in [asset] + instances(asset):
+    targets = STATS_ASSETS or ([] if is_function(asset) else [asset]) + instances(asset)
+    for a in targets:
         out[a.split("/")[-1]] = mono_cli("call", "material", "get_compilation_stats", json.dumps({"asset_path": a}),
                                          "--pick", "num_vertex_shader_instructions,num_pixel_shader_instructions,num_samplers")
     return out
@@ -101,9 +124,11 @@ def main():
     ap.add_argument("cmd", choices=["plan", "apply", "verify", "dup"])
     ap.add_argument("jobs", nargs="?")
     ap.add_argument("--positions")
+    ap.add_argument("--stats", default="", help="comma-separated material instances to compile for the check (needed for material functions)")
     ap.add_argument("--gap-x", default="48"); ap.add_argument("--gap-y", default="32"); ap.add_argument("--snap128", default="128")
     a = ap.parse_args()
     asset = mono.ue_path(a.asset).split(".")[0]  # repairs a /Game path rewritten by Git Bash
+    STATS_ASSETS[:] = [mono.ue_path(s).split(".")[0] for s in a.stats.split(",") if s]
     name = asset.split("/")[-1]
     WORK = os.path.join(mono.PROJECT, "Saved", "GraphLayout", name)
     os.makedirs(WORK, exist_ok=True)
@@ -128,7 +153,11 @@ def main():
             shutil.copy(a.positions, pos)
         else:
             step("generating layout")
-            print("  " + local("graph_tidy.py", geo, pos, "--gap-x", a.gap_x, "--gap-y", a.gap_y, "--snap128", a.snap128).replace("\n", "\n  "))
+            extra = []
+            if is_function(asset):  # function outputs in sort-priority order: the first sits at 0,0
+                outs = json.load(open(os.path.join(WORK, "before_conn.json.export.json"), encoding="utf-8"))["outputs"]
+                extra = ["--roots", ",".join(o["id"] for o in sorted(outs, key=lambda o: o.get("sort_priority", 0)))]
+            print("  " + local("graph_tidy.py", geo, pos, "--gap-x", a.gap_x, "--gap-y", a.gap_y, "--snap128", a.snap128, *extra).replace("\n", "\n  "))
         step("checking")
         print(local("graph_layout.py", "check", geo, "--positions", pos, "--json", rep))
         step("rendering")

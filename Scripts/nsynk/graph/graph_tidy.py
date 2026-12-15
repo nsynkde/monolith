@@ -48,6 +48,7 @@ def main():
     ap.add_argument("--gap-x", type=float, default=48)
     ap.add_argument("--gap-y", type=float, default=32)
     ap.add_argument("--small", type=int, default=10, help="max nodes of a later output chain kept straight")
+    ap.add_argument("--roots", default="", help="material functions: output expressions in pin order (first at 0,0)")
     ap.add_argument("--snap128", type=float, default=48, help="max extra gap to reach a 128-line")
     a = ap.parse_args()
     global SNAP128
@@ -61,7 +62,12 @@ def main():
     for n in nodes:
         for p in n["pins"]:
             pins[p["pin_id"]] = (n, p)
-    root = next(n for n in nodes if "Root" in n["class"])
+    roots = [n for n in nodes if "Root" in n["class"]]
+    if not roots:  # material function: one tree per FunctionOutput, the one nearest 0,0 first, the others stacked below
+        roots = [n for n in nodes if (n.get("expression") or "").startswith("MaterialExpressionFunctionOutput")]
+        order = [r.replace("MaterialExpression", "") for r in a.roots.split(",") if r]
+        roots.sort(key=lambda n: (order.index(key(n)) if key(n) in order else len(order), n["y"]))
+    root = roots[0]
 
     def cy(p):
         return p["y"] + p["h"] / 2.0
@@ -77,7 +83,7 @@ def main():
 
     # tree: each node belongs to its first consumer in depth-first pin order
     parent, children, extra = {}, {}, []
-    seen = {id(root)}
+    seen = {id(r) for r in roots}
 
     def dfs(n):
         children[id(n)] = []
@@ -89,15 +95,17 @@ def main():
             parent[id(m)] = n
             children[id(n)].append((p, m, q))
             dfs(m)
-    dfs(root)
+    for r in roots:
+        dfs(r)
 
-    X, Y = {id(root): 0.0}, {id(root): 0.0}
+    X, Y = {id(r): 0.0 for r in roots}, {id(r): 0.0 for r in roots}
 
     def place_x(n):
         for p, m, q in children[id(n)]:
             X[id(m)] = snap_x(X[id(n)] - a.gap_x - m["w"])
             place_x(m)
-    place_x(root)
+    for r in roots:
+        place_x(r)
 
     def subtree(n):
         out = [n]
@@ -135,10 +143,10 @@ def main():
                 shift += (-top) % GRID
             else:
                 print("warning: could not place", key(m))
-            if shift and n is root and len(st) <= a.small and i > 0:
+            if shift and n in roots and len(st) <= a.small and i > 0:
                 # keep the small later chain straight: move earlier root chains left instead
                 xmin = min(rect(s)[0] for s in st)
-                earlier = [o for o in placed if o is not root]
+                earlier = [o for o in placed if o is not n]
                 need = max(rect(o)[2] for o in earlier) - xmin + a.gap_x
                 need = math.ceil(need / 128.0) * 128
                 for o in earlier:
@@ -147,9 +155,18 @@ def main():
             for s in st:
                 Y[id(s)] += shift
             placed += st
-    place_y(root)
+    done = []
+    for i, r in enumerate(roots):
+        place_y(r)
+        st = subtree(r)
+        if i:
+            dy = max(rect(o)[3] for o in done) + 128 - min(rect(s)[1] for s in st)
+            dy = math.ceil(dy / 128.0) * 128
+            for s in st:
+                Y[id(s)] += dy
+        done += st
 
-    pos = {key(n): [X[id(n)], round(Y[id(n)], 2)] for n in nodes if id(n) in X and n is not root}
+    pos = {key(n): [X[id(n)], round(Y[id(n)], 2)] for n in nodes if id(n) in X and "Root" not in n["class"]}
     missing = [key(n) for n in nodes if id(n) not in X]
     json.dump(pos, open(a.out, "w"), indent=1)
     print("placed %d nodes; unconnected (not placed): %s" % (len(pos), missing or "none"))
