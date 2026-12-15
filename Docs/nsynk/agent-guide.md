@@ -30,7 +30,7 @@ Use `Scripts/nsynk/mono.py` instead of raw MCP calls: Monolith responses are lar
 - **Someone else's editor:** ask before closing or restarting it (needed for C++ builds), unless told to run unsupervised. Never lose unsaved work: check dirty packages first and save only your own.
 - **Headless runs** (`UnrealEditor-Cmd <uproject> -ExecutePythonScript=...`) only when the project is not open in an editor.
 - **Live edits:** people keep working in the level while an agent works. Re-query actors before acting; don't reuse object paths from earlier in the session.
-- **Naming and folders:** follow [Naming, folders and dependencies](NAMING_AND_FOLDERS.md); new assets only, inside the project folder, no renames or moves unless asked.
-- **Graph layout:** `auto_layout` is only a starting point; NSYNK graphs follow the design rules in [Make <asset> human readable](MAKE_HUMAN_READABLE.md), which is also the operation for tidying an existing graph.
+- **Naming and folders:** follow [Naming, folders and dependencies](naming-and-folders.md); new assets only, inside the project folder, no renames or moves unless asked.
+- **Graph layout:** `auto_layout` is only a starting point; NSYNK graphs follow the design rules in [Make <asset> human readable](make-human-readable.md), which is also the operation for tidying an existing graph.
 
-More traps: [Editor Python and Monolith gotchas](EDITOR_PYTHON_GOTCHAS.md).
+More traps: [Editor Python and Monolith gotchas](editor-python-gotchas.md).

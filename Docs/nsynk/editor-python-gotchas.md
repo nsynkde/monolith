@@ -29,7 +29,7 @@ Traps found in NSYNK production work (UE 5.8, December 2026), each with what to 
 
 ## Tool quirks
 
-- `mono.py` defaults to port 9317; many machines run 9316 (see the [agent guide](AGENT_GUIDE.md)).
+- `mono.py` defaults to port 9317; many machines run 9316 (see the [agent guide](agent-guide.md)).
 - `mono.py` cuts long results (about 1500 characters): use `--save FILE`. After `mono.py py <script>`, arguments starting with `--` are taken by `mono.py`; editor scripts should take bare words and absolute paths (2026-12-15).
 - A blocked editor (every call times out) may be showing a modal dialog: list the editor's window titles (Win32 `EnumWindows` for the UnrealEditor process) and read an "Error" dialog's Edit control with `WM_GETTEXT`. On 2026-12-15 it was "Out of video memory … Exiting…": OK quits the editor, so ask the people working in it first.
 - Git Bash mangles `/Game/...` arguments for tools other than `mono.py`; use `MSYS_NO_PATHCONV=1`.

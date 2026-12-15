@@ -2,7 +2,7 @@
 
 Works on the geometry JSON written by the editor function
 NSYNKGraphGeometryLibrary.ExportOpenGraphGeometry (plugin NSYNK_Utilities, editor module).
-Rules and workflow: Docs/nsynk/MAKE_HUMAN_READABLE.md.
+Rules and workflow: Docs/nsynk/make-human-readable.md.
 
 Usage (plain Python 3, no packages needed):
     py graph_layout.py check geometry.json [--asset M_Master_Surface] [--positions pos.json] [--json report.json]

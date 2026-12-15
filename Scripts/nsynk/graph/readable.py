@@ -1,5 +1,5 @@
 r"""make <asset> human readable — one command for the NSYNK graph readability operation (materials).
-See Docs/nsynk/MAKE_HUMAN_READABLE.md for the rules and the full workflow.
+See Docs/nsynk/make-human-readable.md for the rules and the full workflow.
 
     python readable.py <asset> plan                # export, fingerprint, generate layout, check + render (no change)
     python readable.py <asset> apply               # apply the planned layout, save, then verify

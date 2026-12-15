@@ -1,6 +1,6 @@
 # Level Instance actions (`mesh.level_instance_*`)
 
-The `mesh.level_instance_*` actions are an NSYNK addition, not upstream Monolith. They create and maintain Level Instances and Packed Level Actors without the editor's Save-As dialogs, which block automated work (general agent usage: [Agent guide](AGENT_GUIDE.md)). They were first used in production to group a large scene into per-area Level Instances.
+The `mesh.level_instance_*` actions are an NSYNK addition, not upstream Monolith. They create and maintain Level Instances and Packed Level Actors without the editor's Save-As dialogs, which block automated work (general agent usage: [Agent guide](agent-guide.md)). They were first used in production to group a large scene into per-area Level Instances.
 
 - **Code:** `Source/MonolithMesh/Private/MonolithMeshLevelInstanceActions.cpp` and its header, registered in `MonolithMeshModule.cpp`; on `nsynk/main`, merged from `nsynk/level-instance-actions`.
 - **History:** written at NSYNK in a production project's plugin copy (December 2026), then moved to this repository.

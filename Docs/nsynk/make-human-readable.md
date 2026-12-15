@@ -34,7 +34,7 @@ Miro's rules (2026-12-10, extended during the CBRE project; this page has been t
 
 ## Tools (materials)
 
-`Scripts/nsynk/graph/` — run `readable.py` from the Unreal project folder with the engine's bundled Python through the launcher: `Plugins/Monolith/Scripts/nsynk/uepy Plugins/Monolith/Scripts/nsynk/graph/readable.py <asset> plan` (Git Bash; `uepy.cmd` in PowerShell). Monolith port as for `mono.py`, see the [agent guide](AGENT_GUIDE.md). Work files go to `<Project>/Saved/GraphLayout/<asset name>/`. It needs the project plugin **NSYNK_Utilities** (editor function `NSYNKGraphGeometryLibrary.ExportOpenGraphGeometry`, which measures every node and pin from the real Slate widgets).
+`Scripts/nsynk/graph/` — run `readable.py` from the Unreal project folder with the engine's bundled Python through the launcher: `Plugins/Monolith/Scripts/nsynk/uepy Plugins/Monolith/Scripts/nsynk/graph/readable.py <asset> plan` (Git Bash; `uepy.cmd` in PowerShell). Monolith port as for `mono.py`, see the [agent guide](agent-guide.md). Work files go to `<Project>/Saved/GraphLayout/<asset name>/`. It needs the project plugin **NSYNK_Utilities** (editor function `NSYNKGraphGeometryLibrary.ExportOpenGraphGeometry`, which measures every node and pin from the real Slate widgets).
 
 | Command | What it does | Time (92 nodes) |
 |---|---|---|

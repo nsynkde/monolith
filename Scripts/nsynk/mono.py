@@ -1,5 +1,5 @@
 r"""Token-lean command line for the Monolith MCP server (Unreal editor, http://127.0.0.1:9317/mcp; set MONOLITH_URL
-for another port). NSYNK addition, see Docs/nsynk/README.md.
+for another port). NSYNK addition, see Docs/nsynk/readme.md.
 
 Why: Monolith responses are big (compiled HLSL ~20 kB, discover ~8 kB, graph dumps 5-30 kB) and an agent pays for every
 character it reads. This CLI calls Monolith directly over HTTP, does several calls in one go, and prints only what was

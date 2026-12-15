@@ -7,7 +7,7 @@ Goal: short task scripts with short output. Import, do the work, end with one ou
     n = comp(a, cls=unreal.NiagaraComponent)
     out(active=n.is_active(), rot=props(comp(a, "AsteroidRotator"), "relative_rotation"))
 
-Rules baked in (see Docs/nsynk/EDITOR_PYTHON_GOTCHAS.md):
+Rules baked in (see Docs/nsynk/editor-python-gotchas.md):
 - save() saves exactly the packages named, never "save all" (other people's dirty packages stay untouched).
 - save() refuses while PIE runs (saving during PIE crashed the editor).
 - out() prints one compact JSON line, values stringified and truncated, so a stray UObject can't flood the output.

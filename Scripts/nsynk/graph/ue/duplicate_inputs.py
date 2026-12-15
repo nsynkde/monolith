@@ -3,7 +3,7 @@
 # "MaterialExpression" prefix; input "" for single-input nodes). For each job, duplicates the source (same class
 # and properties, so a parameter keeps its name and stays one parameter) and wires the copy's first output into
 # that consumer input instead of the shared source. Only for cheap inputs (parameters, TexCoord, World Position,
-# Constants), see Docs/nsynk/MAKE_HUMAN_READABLE.md. Recompiles; saves unless "nosave".
+# Constants), see Docs/nsynk/make-human-readable.md. Recompiles; saves unless "nosave".
 import json, sys, unreal
 asset, jobfile = sys.argv[1], sys.argv[2]
 m = unreal.load_asset(asset)
