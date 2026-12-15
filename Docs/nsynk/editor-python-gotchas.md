@@ -27,6 +27,7 @@ Traps found in NSYNK production work (UE 5.8, December 2026), each with what to 
 - `set_attenuation_radius()` on a point light silently does nothing from Python; set the `attenuation_radius` property.
 - `HighResShot` stalls while the editor window is in the background; preview through MRQ instead.
 - `SceneCapture2D` ignored post-process materials in one production project; check post-process looks through MRQ.
+- **An MRQ render that takes far too long can be a material that doesn't compile.** A shader with a compile error is recompiled on every rendered frame instead of once. On CBRE (2026-12-15) Alex found `MF_GhostLook` with a compile error while rendering sequences; fixing the function cut the render from about 2 hours to 5 minutes. Before tuning MRQ settings, check the Output Log / Message Log for shader compile errors or ask Monolith (`material.get_compile_output` for errors, `material.get_compilation_stats`) for the materials in the shot. After editing a material or function, confirm it compiles without errors before anyone renders with it.
 
 ## Tool quirks
 

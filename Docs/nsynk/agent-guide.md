@@ -32,6 +32,7 @@ Use `Scripts/nsynk/mono.py` instead of raw MCP calls: Monolith responses are lar
 - **Live edits:** people keep working in the level while an agent works. Re-query actors before acting; don't reuse object paths from earlier in the session.
 - **Naming and folders:** follow [Naming, folders and dependencies](naming-and-folders.md); new assets only, inside the project folder, no renames or moves unless asked.
 - **Material instances:** override only parameters whose value differs from the parent. An override equal to the parent's value stops later changes to the parent from reaching the instance; keep one only when the value is meant to be forced regardless of the parent, and say so. `Scripts/nsynk/mi_overrides.py <MI paths> [clear] [keep=Name,...]` lists and removes equal-valued overrides (Miro Hlava, 2026-12-15).
+- **Materials must compile cleanly:** after editing a material or material function, check it has no compile errors before handing it on. A broken shader is recompiled on every MRQ frame (a CBRE sequence went from 5 minutes to 2 hours); see [editor gotchas](editor-python-gotchas.md#lights-capture-rendering).
 - **Graph layout:** `auto_layout` is only a starting point; NSYNK graphs follow the design rules in [Make <asset> human readable](make-human-readable.md), which is also the operation for tidying an existing graph.
 
 ## Material craft notes
