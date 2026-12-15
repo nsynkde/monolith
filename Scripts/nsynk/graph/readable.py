@@ -77,9 +77,18 @@ def render(geo, d, tag, props, positions=None):
     return png
 
 
+def instances(asset):
+    """Material instances that reference the asset (looked up fresh, so moved assets are found)."""
+    res = mono_cli("py", "import unreal,json\nr=unreal.AssetRegistryHelpers.get_asset_registry()\n"
+                   "ids=r.get_referencers('%s', unreal.AssetRegistryDependencyOptions())\n"
+                   "print(json.dumps([str(p) for p in ids if str(p).split('/')[-1].startswith('MI_')]))" % asset)
+    return json.loads(res.splitlines()[-1])
+
+
 def stats(asset):
+    """Compile stats of the asset and its instances, keyed by asset name."""
     out = {}
-    for a in [asset] + json.load(open(os.path.join(WORK, "instances.json"))):
+    for a in [asset] + instances(asset):
         out[a.split("/")[-1]] = mono_cli("call", "material", "get_compilation_stats", json.dumps({"asset_path": a}),
                                          "--pick", "num_vertex_shader_instructions,num_pixel_shader_instructions,num_samplers")
     return out
@@ -94,7 +103,7 @@ def main():
     ap.add_argument("--positions")
     ap.add_argument("--gap-x", default="48"); ap.add_argument("--gap-y", default="32"); ap.add_argument("--snap128", default="128")
     a = ap.parse_args()
-    asset = a.asset.split(".")[0]
+    asset = mono.ue_path(a.asset).split(".")[0]  # repairs a /Game path rewritten by Git Bash
     name = asset.split("/")[-1]
     WORK = os.path.join(mono.PROJECT, "Saved", "GraphLayout", name)
     os.makedirs(WORK, exist_ok=True)
@@ -114,10 +123,6 @@ def main():
         step("fingerprint + instances")
         fp = snapshot(asset, WORK, "before")
         json.dump(fp, open(os.path.join(WORK, "fingerprint_before.json"), "w"))
-        inst = mono_cli("py", "import unreal,json\nr=unreal.AssetRegistryHelpers.get_asset_registry()\n"
-                        "ids=r.get_referencers('%s', unreal.AssetRegistryDependencyOptions())\n"
-                        "print(json.dumps([str(p) for p in ids if str(p).split('/')[-1].startswith('MI_')]))" % asset)
-        open(os.path.join(WORK, "instances.json"), "w").write(inst.splitlines()[-1])
         json.dump(stats(asset), open(os.path.join(WORK, "stats_before.json"), "w"), indent=1)
         if a.positions:
             shutil.copy(a.positions, pos)

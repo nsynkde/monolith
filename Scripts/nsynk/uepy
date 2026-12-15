@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Runs Python with the Unreal Engine's bundled interpreter: the engine of the project this plugin sits in
+# (EngineAssociation in the .uproject, looked up in the Epic launcher's install list, then the registry for
+# source builds). Override with UE_PYTHON=<python.exe>; set MONO_PROJECT when running outside the project.
+#   Plugins/Monolith/Scripts/nsynk/uepy Plugins/Monolith/Scripts/nsynk/mono.py sig material
+set -e
+if [ -z "$UE_PYTHON" ]; then
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  proj="$MONO_PROJECT"
+  if [ -z "$proj" ]; then
+    for d in "$here" "$PWD"; do
+      while [ -n "$d" ] && [ "$d" != "/" ]; do
+        if ls "$d"/*.uproject >/dev/null 2>&1; then proj="$d"; break 2; fi
+        d="$(dirname "$d")"
+      done
+    done
+  fi
+  [ -n "$proj" ] || { echo "uepy: no .uproject above $here or $PWD (set MONO_PROJECT or UE_PYTHON)" >&2; exit 2; }
+  assoc=$(sed -n 's/.*"EngineAssociation"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$proj"/*.uproject | head -1)
+  root=""
+  dat="/c/ProgramData/Epic/UnrealEngineLauncher/LauncherInstalled.dat"
+  if [ -f "$dat" ]; then
+    root=$(tr -d '\r\n' < "$dat" | grep -o '"InstallLocation"[[:space:]]*:[[:space:]]*"[^"]*UE_'"$assoc"'"' | head -1 | sed 's/.*:[[:space:]]*"//; s/"$//; s/\\\\/\\/g')
+  fi
+  if [ -z "$root" ]; then
+    root=$(MSYS2_ARG_CONV_EXCL="*" reg query "HKCU\\Software\\Epic Games\\Unreal Engine\\Builds" //v "$assoc" 2>/dev/null | sed -n 's/.*REG_SZ[[:space:]]*//p' | tr -d '\r')
+  fi
+  [ -n "$root" ] || root="C:\\Program Files\\Epic Games\\UE_$assoc"
+  UE_PYTHON="$(cygpath -u "$root")/Engine/Binaries/ThirdParty/Python3/Win64/python.exe"
+  [ -f "$UE_PYTHON" ] || { echo "uepy: no engine Python at $UE_PYTHON (engine $assoc; set UE_PYTHON)" >&2; exit 2; }
+fi
+# Git Bash would rewrite /Game/... arguments into Windows paths; keep Unreal paths as they are.
+[ -n "$MSYS2_ARG_CONV_EXCL" ] || export MSYS2_ARG_CONV_EXCL="/Game/;/Engine/;/Script/"
+exec "$UE_PYTHON" -I -X utf8 "$@"

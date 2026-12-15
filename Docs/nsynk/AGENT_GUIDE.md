@@ -7,7 +7,7 @@ Monolith is the editor-side MCP server agents use to work in an open Unreal edit
 - The server listens on `http://127.0.0.1:<port>/mcp`. The port is set per machine in `<Project>/Saved/Config/WindowsEditor/Monolith.ini` (9316 and 9317 both occur). `mono.py` defaults to 9317; set `MONOLITH_URL` for another port and note the machine's port in the project's `CLAUDE.local.md`.
 - The MCP server is reachable from the LAN; see [SECURITY.md](../../SECURITY.md).
 - Default for editor work: Monolith plus editor Python. Epic's experimental Unreal MCP (`ModelContextProtocol` plugin) is a fallback only; its port is in the project's `Config/DefaultEditorPerProjectUserSettings.ini` and can differ from the `.mcp.json` entry, so check both.
-- Python: the editor's bundled interpreter (`<UE>/Engine/Binaries/ThirdParty/Python3/Win64/python.exe`) runs `mono.py` on any machine. On Windows `python`/`python3` are often only Store stubs; `py` works where Python is installed. The bundled Python has no numpy.
+- Python: run every NSYNK tool with the engine's bundled interpreter, which exists on every machine with the engine and has the same version everywhere (3.11 in UE 5.8, no numpy). The launcher finds it from the project's `.uproject` (engine association → Epic launcher install list → registry for source builds): `Scripts/nsynk/uepy <script> [args]` in Git Bash, `Scripts\nsynk\uepy.cmd <script> [args]` in PowerShell or cmd. It adds `-I -X utf8`; override with `UE_PYTHON`, and set `MONO_PROJECT` outside the project. On Windows `python`/`python3` are often only Store stubs.
 
 ## mono.py
 
@@ -30,6 +30,7 @@ Use `Scripts/nsynk/mono.py` instead of raw MCP calls: Monolith responses are lar
 - **Someone else's editor:** ask before closing or restarting it (needed for C++ builds), unless told to run unsupervised. Never lose unsaved work: check dirty packages first and save only your own.
 - **Headless runs** (`UnrealEditor-Cmd <uproject> -ExecutePythonScript=...`) only when the project is not open in an editor.
 - **Live edits:** people keep working in the level while an agent works. Re-query actors before acting; don't reuse object paths from earlier in the session.
+- **Naming and folders:** follow [Naming, folders and dependencies](NAMING_AND_FOLDERS.md); new assets only, inside the project folder, no renames or moves unless asked.
 - **Graph layout:** `auto_layout` is only a starting point; NSYNK graphs follow the design rules in [Make <asset> human readable](MAKE_HUMAN_READABLE.md), which is also the operation for tidying an existing graph.
 
 More traps: [Editor Python and Monolith gotchas](EDITOR_PYTHON_GOTCHAS.md).
