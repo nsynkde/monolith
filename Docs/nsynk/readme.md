@@ -20,6 +20,7 @@ Decided on 2026-12-14: Unreal projects use a clone of this repository as `Plugin
 ## Pages
 
 - [Agent guide](agent-guide.md) — setup, `mono.py`, rules for agents working in someone's open editor.
+- [Dissolve convention](dissolve-convention.md) — Dissolve 1 = visible and default 1 everywhere; the standard Blueprint workflow (Call In Editor setters, construction script sets each parameter to itself); saved CPD.
 - [Editor Python and Monolith gotchas](editor-python-gotchas.md) — traps found in production, with the workaround.
 - [Level Instance actions](level-instance-actions.md) — `mesh.level_instance_*` reference and rules.
 - [Make <asset> human readable](make-human-readable.md) — the graph design rules and the operation that applies them.
