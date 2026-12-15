@@ -67,19 +67,20 @@ def is_knot(n):
 
 def wires(graph):
     """One entry per link: start/end points in graph space, from output pin to input pin."""
+    # pin ids are only unique per node: copies of a node (paste, T3D import) keep the source's pin ids
     pins = {}
     for n in graph["nodes"]:
         for p in n["pins"]:
-            pins[p["pin_id"]] = (n, p)
+            pins[(n["node"], p["pin_id"])] = (n, p)
     out = []
     for n in graph["nodes"]:
         for p in n["pins"]:
             if p["dir"] != "out":
                 continue
             for l in p["links"]:
-                if l["pin_id"] not in pins:
+                if (l["node"], l["pin_id"]) not in pins:
                     continue
-                m, q = pins[l["pin_id"]]
+                m, q = pins[(l["node"], l["pin_id"])]
                 a = (n["x"] + p["x"] + p["w"], n["y"] + p["y"] + p["h"] / 2)
                 b = (m["x"] + q["x"], m["y"] + q["y"] + q["h"] / 2)
                 out.append(dict(src=n, spin=p, dst=m, dpin=q, a=a, b=b))
@@ -173,7 +174,7 @@ def check(graph):
     for i in range(len(ws)):
         for j in range(i + 1, len(ws)):
             u, v = ws[i], ws[j]
-            if u["spin"]["pin_id"] == v["spin"]["pin_id"] or u["dpin"]["pin_id"] == v["dpin"]["pin_id"]:
+            if (u["src"] is v["src"] and u["spin"]["pin_id"] == v["spin"]["pin_id"]) or (u["dst"] is v["dst"] and u["dpin"]["pin_id"] == v["dpin"]["pin_id"]):
                 continue
             # wires joined at a reroute touch there: ignore their shared endpoints
             pu, pv = u["pts"], v["pts"]

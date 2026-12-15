@@ -291,6 +291,36 @@ FMonolithActionResult FMonolithBlueprintGraphExportActions::HandleCopyNodes(cons
 	TSet<UEdGraphNode*> ImportedNodes;
 	FEdGraphUtilities::ImportNodesFromText(TargetGraph, ExportedText, ImportedNodes);
 
+	// Like the editor's paste: give every copy its own node GUID. T3D keeps the source's NodeGuid, and copies that
+	// share one confuse the graph editor (one widget answers for all of them) and GUID-based lookups.
+	// External links must go too: T3D stores links as node name + pin id, so a copy whose source was linked to, say,
+	// "K2Node_Knot_2" gets wired on import to whatever node of that name the target graph already has (an earlier copy
+	// of the same node has the same name and pin ids). Found 2026-12-15 copying reroute nodes.
+	for (UEdGraphNode* ImportedNode : ImportedNodes)
+	{
+		if (!ImportedNode)
+		{
+			continue;
+		}
+		ImportedNode->CreateNewGuid();
+		ImportedNode->PostPasteNode();
+		for (UEdGraphPin* Pin : ImportedNode->Pins)
+		{
+			if (!Pin)
+			{
+				continue;
+			}
+			TArray<UEdGraphPin*> Links = Pin->LinkedTo;
+			for (UEdGraphPin* Linked : Links)
+			{
+				if (Linked && !ImportedNodes.Contains(Linked->GetOwningNodeUnchecked()))
+				{
+					Pin->BreakLinkTo(Linked);
+				}
+			}
+		}
+	}
+
 	// Mark target Blueprint as modified
 	FBlueprintEditorUtils::MarkBlueprintAsModified(TargetBP);
 

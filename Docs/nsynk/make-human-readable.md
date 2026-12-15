@@ -18,7 +18,8 @@ Miro's rules (2026-12-10, extended during the CBRE project; this page has been t
 **Blueprints**
 
 - The white exec wires matter most and stay straight and horizontal. Shift each node vertically until its exec pin is on the previous node's exec row.
-- Simple getters sit directly above the node they feed, left-aligned, with no gap (the getter's bottom edge touches the node's top).
+- Simple getters sit directly above the node they feed, left-aligned, with no gap (the getter's bottom edge touches the node's top). Exceptions, so wires stay straight and uncrossed: getters feeding a pure node (math) go to its left on the pin row like any other input, and so do getters of an exec node whose target (`self`) is wired from another exec node, because a getter above would loop its wire down across that target wire.
+- An exec node's output that feeds several later nodes (a cast result used as target by a row of setters) runs as a reroute bus under the row: one reroute right after the source, then per consumer a reroute in the gap to its left (two, one above the other, when a data tree sits in front of the consumer: the wire rises left of the tree and runs above it into the pin).
 - Top edges of structural nodes (function entry and return, Branch, Sequence, ForEach, ...) sit on a grid line. A function's entry node is at 0,0.
 - Reference: `BP_LevelInstanceController.SetDissolve` (CBRE, laid out by Miro 2026-12-11): the compact SET node one grid cell below the function entry, the following call one cell above the SET, the getter flush above the call.
 
@@ -60,7 +61,12 @@ Parts, usable on their own:
 3. `readable.py <asset> apply`. It must end with `behaviour UNCHANGED` and `compile stats unchanged`.
 4. Report to the owner: before/after pictures, the check numbers, and every restructuring (duplicates, swapped operands, reroutes).
 5. Material functions work like materials, with `--stats <MI>,<MI>` naming a few instances that compile the function (a function has no instances of its own); the generator stacks one tree per function output, in output order, the first at 0,0. First done on CBRE's `MF_Ghost` (2026-12-15): 129 → 78 crossings, 103 → 0 overlaps, behaviour and stats unchanged; the rest come from masks that feed several chains.
-6. Blueprints and Niagara: the geometry export and the checker work for any graph, but the generator and the apply step are material-only so far; lay those out by the rules with `auto_layout` as a start, check with `graph_layout.py`.
+6. Blueprints: first done on CBRE's light Blueprints (`BP_Lights_Controller`, `_Base`, `_Focus`, 15 December 2026) with a prototype pipeline in that project's `Saved/LookDev/bp/` (`tidy_graph.sh <bp> <graph> <tag>`: behaviour fingerprint → remove reroutes → measure → `bp_tidy.py` generator → `bp_apply.py` → re-measure, fingerprint must be equal, check, render). To be moved here. What it needed:
+   - Measuring a Blueprint graph means showing its tab: `NSYNKGraphGeometryLibrary.ExportOpenGraphGeometry("", "<bp object path>:<graph name>")` (empty file path) focuses that graph; then export as usual. Refresh the editor first (`BlueprintEditorLibrary.refresh_open_editors_for_blueprint`) so new nodes have widgets; the refresh restores the last tab a tick later, so focus again before each export attempt. The focus mode went in with Live Coding and should become its own UFUNCTION at the next normal build of NSYNK_Utilities.
+   - Reroutes can't be created by Monolith; they are copies (`blueprint.copy_nodes`) of a reroute in another Blueprint. See the [gotchas](editor-python-gotchas.md) for the bugs this hit.
+   - Result on `BP_Lights_Controller`: all seven graphs 0 crossings, 0 wires through nodes, behaviour unchanged. The children's construction scripts (grid and cone maths with pure nodes shared by several consumers) first kept 4 and 15 crossings: shared pure nodes are placed at their first consumer, so their other wires run long. Fix (Miro's choice): `bp_dup_pure.py` gives every consumer its own copy of each shared pure node (new nodes via `add_node`, checked by expanding every exec node's data inputs into expression trees before and after: must be identical). Behaviour-neutral, since Blueprints evaluate pure nodes per consumer anyway. Result: Focus 42 → 97 nodes, 0 crossings; Base 25 → 29 nodes, 2 crossings left (two loop-index wires).
+   - Speed: the first run took hours because the tooling didn't exist. Batch the editor calls (one call to measure all graphs, one to move all nodes) and review all renders once.
+7. Niagara: the geometry export and the checker work; no generator yet.
 
 ## Lessons (2026-12-15)
 
