@@ -10,6 +10,23 @@ The test behind every rule: what happens if this asset is migrated, with all its
 - Find the project folder first (the project's own docs or `CLAUDE.md` name it); ask if it is unclear. Project docs may list local exceptions, such as an existing level name that stays.
 - Look at the names already used in the target cluster and match them.
 
+## Word order: topic first
+
+Applies to everything you name: assets, variables, material and Niagara parameters, functions' inputs, parameter groups, actor labels, folders (Miro, 2026-12-16).
+
+**Put the topic first and the detail last**, roughly the opposite of normal English. Unreal lists most names alphabetically, so things that belong together then sit together.
+
+| Instead of | Use |
+|---|---|
+| `RedBarcelonaChair` | `Chair_Barcelona_Red` |
+| `BaseOpacity`, `EmissiveOpacity` | `OpacityBase`, `OpacityEmissive` |
+| `MinNoise`, `MaxNoise`, `NoiseScale` | `NoiseMin`, `NoiseMax`, `NoiseScale` |
+
+- **Think of the list the user will see** (Details panel, Content Browser, Outliner, My Blueprint, Sequencer track menu): in which order and grouping does each name appear, and are related things next to each other? Choose the first word by what someone would look for.
+- Look at the names already there and join an existing topic word instead of adding a synonym (`Opacity…` and `Alpha…` for the same thing end up apart).
+- Parameter groups and sort priorities help too, but don't replace this: names also show up in places that ignore them, such as search results and code.
+- The rule is for new names. Renaming an existing parameter or variable drops the values set on instances and breaks Blueprint, Sequencer and script references that use the name, so only do it when asked.
+
 ## Asset names
 
 - Pattern: `[Prefix_][Asset_][Specification_]Name[_Suffix]`, general → specific, so names sort themselves: `SM_Chair_Barcelona_Black_Backrest`, `SM_Chair_Barcelona_White`, `SM_Chair_Eames`, not `SM_Black_Barcelona_Chair`.
@@ -110,8 +127,10 @@ Still open:
 
 - Miro Hlava, Show'n'Tell "Naming convention, folder structures and dependencies", November/December 2024 (21 slides; NSYNK Shared wiki: `sources/2024-12-show-and-tell-naming-convention`, synthesis `concepts/asset-naming-and-folder-structure`).
 - Miro Hlava's decisions of 2026-12-10 (Shared wiki: `sources/2026-12-10-miro-naming-and-folder-decisions`): Unreal Directive as the reference, unprefixed levels, new assets only, no clash-prone top-level folders.
+- Miro Hlava's decision of 2026-12-16 (in a Claude Code session): topic-first word order for assets, variables and material parameters.
 - Miro Hlava's decisions of 2026-12-15 (in a Claude Code session): `FStructName`, `EEnumName`, `_BC` vs `_D`, `_O` and `_ORM`, `WBP_`, the toolkit workflow, materials on the mesh asset, names and folders right at creation.
 
 ## History
 
+- 2026-12-16: word order rule (topic first) for all names, not only assets.
 - 2026-12-15: page created from the Show'n'Tell, the 2026-12-10 decisions and the naming rules used on the CBRE project; the open points settled by Miro the same day.
