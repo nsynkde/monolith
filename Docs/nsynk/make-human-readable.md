@@ -54,6 +54,25 @@ Parts, usable on their own:
 - `fingerprint.py` + `ue/material_props.py` — behaviour fingerprint: every output expanded into a tree of class + values, reroutes resolved, copies of the same parameter or input treated as one.
 - `ue/export_geometry.py`, `ue/apply_positions.py`, `ue/duplicate_inputs.py` — the editor-side steps, run through `mono.py py`.
 
+## Tools (Blueprints)
+
+`Scripts/nsynk/graph/readable_bp.py`, run like `readable.py` (through `uepy`, from the Unreal project folder):
+
+| Command | What it does | Time |
+|---|---|---|
+| `readable_bp.py <bp> check [graph ...]` | measure, check and render; changes nothing | about 1 s per graph |
+| `readable_bp.py <bp> tidy [graph ...]` | remove reroutes, generate the layout, create the reroutes, move every node, then compare behaviour, check, render | 14 s for 7 graphs |
+| `readable_bp.py <bp> tidy --dup [graph ...]` | first give every consumer its own copy of each shared pure node | the same, plus the copies |
+
+No graph names means all graphs. It doesn't compile or save: look at `<Project>/Saved/GraphLayout/<blueprint>/<graph>_after.png`, then do both. If it ends with `BEHAVIOUR CHANGED`, don't save; reload the Blueprint from disk. It opens the Blueprint editor and switches tabs while it measures, so warn whoever is working in that editor.
+
+- `bp_tidy.py` is the generator, `bp_edit.py` makes the graph edits, `bp_fingerprint.py` compares behaviour, `ue/bp_geometry.py` is the editor-side measuring. All writes to a graph go through `blueprint.batch_execute`, one call per graph.
+- `--dup` (Miro's choice for shared maths): Blueprints evaluate pure nodes per consumer anyway, so copies change nothing. Checked by expanding every exec node's data inputs into expression trees. Result on the light Blueprints: Focus 42 → 97 nodes and 15 → 0 crossings, Base 25 → 29 nodes and 4 → 2 crossings (two loop-index wires).
+- Only the first getter goes above an exec node. A second one goes to the left on its pin row, because in a stack the upper getter's wire runs through the lower getter.
+- Reroutes are copies of a reroute in another Blueprint, because Monolith can't create one. The default source is CBRE's `BP_CamerasManager`; in another project set `NSYNK_REROUTE_SOURCE="<bp>|<graph>|<node>"`.
+- Measuring needs NSYNK_Utilities: `ExportOpenGraphGeometry` with an empty file path focuses a graph tab. That should become its own function.
+- Known gap: a function entry that feeds several nodes with more than one input (CBRE `BP_Warehouse.ApplyDissolve`: 6 crossings, 2 overlaps) and two calls fed by the same two kinds of getter (`SetTopLinesFadeDistance`: 2 crossings) still need manual work. Run `check` first and lay out only the graphs that need it.
+
 ## Workflow
 
 1. `readable.py <asset> plan`. Look at `planned.png` and the report. If the report lists crossings or wires through nodes that come from shared inputs ("extra consumer"), duplicate those inputs with `dup` (allowed restructuring only), then `plan` again.
@@ -61,11 +80,7 @@ Parts, usable on their own:
 3. `readable.py <asset> apply`. It must end with `behaviour UNCHANGED` and `compile stats unchanged`.
 4. Report to the owner: before/after pictures, the check numbers, and every restructuring (duplicates, swapped operands, reroutes).
 5. Material functions work like materials, with `--stats <MI>,<MI>` naming a few instances that compile the function (a function has no instances of its own); the generator stacks one tree per function output, in output order, the first at 0,0. First done on CBRE's `MF_Ghost` (2026-12-15): 129 → 78 crossings, 103 → 0 overlaps, behaviour and stats unchanged; the rest come from masks that feed several chains.
-6. Blueprints: first done on CBRE's light Blueprints (`BP_Lights_Controller`, `_Base`, `_Focus`, 15 December 2026) with a prototype pipeline in that project's `Saved/LookDev/bp/` (`tidy_graph.sh <bp> <graph> <tag>`: behaviour fingerprint → remove reroutes → measure → `bp_tidy.py` generator → `bp_apply.py` → re-measure, fingerprint must be equal, check, render). To be moved here. What it needed:
-   - Measuring a Blueprint graph means showing its tab: `NSYNKGraphGeometryLibrary.ExportOpenGraphGeometry("", "<bp object path>:<graph name>")` (empty file path) focuses that graph; then export as usual. Refresh the editor first (`BlueprintEditorLibrary.refresh_open_editors_for_blueprint`) so new nodes have widgets; the refresh restores the last tab a tick later, so focus again before each export attempt. The focus mode went in with Live Coding and should become its own UFUNCTION at the next normal build of NSYNK_Utilities.
-   - Reroutes can't be created by Monolith; they are copies (`blueprint.copy_nodes`) of a reroute in another Blueprint. See the [gotchas](editor-python-gotchas.md) for the bugs this hit.
-   - Result on `BP_Lights_Controller`: all seven graphs 0 crossings, 0 wires through nodes, behaviour unchanged. The children's construction scripts (grid and cone maths with pure nodes shared by several consumers) first kept 4 and 15 crossings: shared pure nodes are placed at their first consumer, so their other wires run long. Fix (Miro's choice): `bp_dup_pure.py` gives every consumer its own copy of each shared pure node (new nodes via `add_node`, checked by expanding every exec node's data inputs into expression trees before and after: must be identical). Behaviour-neutral, since Blueprints evaluate pure nodes per consumer anyway. Result: Focus 42 → 97 nodes, 0 crossings; Base 25 → 29 nodes, 2 crossings left (two loop-index wires).
-   - Speed: the first run took hours because the tooling didn't exist. Batch the editor calls (one call to measure all graphs, one to move all nodes) and review all renders once.
+6. Blueprints: `readable_bp.py`, see [Tools (Blueprints)](#tools-blueprints). First done on CBRE's light Blueprints (`BP_Lights_Controller`, `_Base`, `_Focus`, 15 December 2026).
 7. Niagara: the geometry export and the checker work; no generator yet.
 
 ## Lessons (2026-12-15)

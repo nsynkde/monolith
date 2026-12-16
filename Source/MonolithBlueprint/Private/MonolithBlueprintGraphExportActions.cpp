@@ -287,15 +287,39 @@ FMonolithActionResult FMonolithBlueprintGraphExportActions::HandleCopyNodes(cons
 	FString ExportedText;
 	FEdGraphUtilities::ExportNodesToText(NodesToExport, ExportedText);
 
+	// The importer keeps the names in the text: when the target graph already has a node of that name, the engine renames
+	// the EXISTING node and gives its name to the copy. Node names are the IDs of this API, so remember them and swap back.
+	TMap<UEdGraphNode*, FName> NamesBefore;
+	for (UEdGraphNode* ExistingNode : TargetGraph->Nodes)
+	{
+		if (ExistingNode)
+		{
+			NamesBefore.Add(ExistingNode, ExistingNode->GetFName());
+		}
+	}
+
 	// Import into target graph
 	TSet<UEdGraphNode*> ImportedNodes;
 	FEdGraphUtilities::ImportNodesFromText(TargetGraph, ExportedText, ImportedNodes);
 
+	for (const TPair<UEdGraphNode*, FName>& Before : NamesBefore)
+	{
+		if (Before.Key->GetFName() == Before.Value)
+		{
+			continue;
+		}
+		const FString OldName = Before.Value.ToString();
+		if (UEdGraphNode* Copy = FindObject<UEdGraphNode>(TargetGraph, *OldName))
+		{
+			Copy->Rename(nullptr, nullptr, REN_DontCreateRedirectors);
+		}
+		Before.Key->Rename(*OldName, nullptr, REN_DontCreateRedirectors);
+	}
+
 	// Like the editor's paste: give every copy its own node GUID. T3D keeps the source's NodeGuid, and copies that
 	// share one confuse the graph editor (one widget answers for all of them) and GUID-based lookups.
-	// External links must go too: T3D stores links as node name + pin id, so a copy whose source was linked to, say,
-	// "K2Node_Knot_2" gets wired on import to whatever node of that name the target graph already has (an earlier copy
-	// of the same node has the same name and pin ids). Found 2026-12-15 copying reroute nodes.
+	// External links must go too: T3D stores links as node name + pin id, so a copy within the same graph would stay wired
+	// to the source's neighbours that were not copied.
 	for (UEdGraphNode* ImportedNode : ImportedNodes)
 	{
 		if (!ImportedNode)
