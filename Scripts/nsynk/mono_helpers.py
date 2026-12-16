@@ -10,6 +10,8 @@ Goal: short task scripts with short output. Import, do the work, end with one ou
 Rules baked in (see Docs/nsynk/editor-python-gotchas.md):
 - save() saves exactly the packages named, never "save all" (other people's dirty packages stay untouched).
 - save() refuses while PIE runs (saving during PIE crashed the editor).
+- dirty_mark() before and only_recompiled_clean(<edited assets>) after a material or material function edit: materials that were only
+  recompiled must not stay marked as unsaved (Miro, 2026-12-16).
 - out() prints one compact JSON line, values stringified and truncated, so a stray UObject can't flood the output.
 """
 
@@ -93,6 +95,50 @@ def dirty(prefix=""):
     return sorted(p for p in pk if p.startswith(prefix))
 
 
+def _dirty_content():
+    return {p.get_name(): p for p in unreal.EditorLoadingAndSavingUtils.get_dirty_content_packages()}
+
+
+def dirty_mark():
+    """Remember what is unsaved now; call before editing a material or material function. See only_recompiled_clean()."""
+    unreal._nsynk_dirty_mark = set(_dirty_content())
+
+
+def only_recompiled_clean(*keep):
+    """Clear the unsaved flag on materials that became dirty since dirty_mark() only because something they use was recompiled.
+
+    keep: the assets that really were edited; they stay dirty until saved. Whatever was dirty before dirty_mark() stays dirty too
+    (someone's own edits). Only Material, MaterialInstance and MaterialFunction packages are touched. Compiled shaders live in the
+    DDC, so these packages never need saving. Returns the number of cleared packages.
+    """
+    before = getattr(unreal, "_nsynk_dirty_mark", None)
+    if before is None:
+        raise RuntimeError("call dirty_mark() before the edit")
+    keep = {str(k).split(".")[0] for k in keep}
+    sub = unreal.get_editor_subsystem(unreal.EditorAssetSubsystem)
+    n = 0
+    for name in _dirty_content():
+        if name in before or name in keep:
+            continue
+        a = unreal.load_asset(name)
+        if isinstance(a, (unreal.MaterialInterface, unreal.MaterialFunctionInterface)) and sub.set_dirty_flag(a, False):
+            n += 1
+    return n
+
+
+def release(g):
+    """Last line of a script that deleted nodes or looped over many objects: release(globals()).
+
+    Script variables live on in the editor's Python after the script ends. If they still point to deleted objects, the next
+    garbage collection (for example inside recompile_material) crashes the editor (access violation at 0x...7465736c6f18).
+    """
+    import gc
+    import types
+    for k in [k for k, v in g.items() if not k.startswith("__") and not isinstance(v, (types.ModuleType, types.FunctionType, type))]:
+        del g[k]
+    gc.collect()
+
+
 def save(*paths):
     """Save exactly these assets/packages. Returns {path: True/False}."""
     if in_pie():
@@ -162,5 +208,6 @@ def niagara_user(nc, **values):
             raise TypeError("%s: unsupported type %s" % (k, type(v).__name__))
 
 
-__all__ = ["unreal", "out", "in_pie", "console", "cvar", "load", "find_assets", "dirty", "save", "props", "setp",
+__all__ = ["unreal", "out", "in_pie", "console", "cvar", "load", "find_assets", "dirty", "save", "dirty_mark",
+           "only_recompiled_clean", "release", "props", "setp",
            "actors", "actor", "comp", "niagara_user"]
