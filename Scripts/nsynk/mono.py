@@ -1,5 +1,5 @@
-r"""Token-lean command line for the Monolith MCP server (Unreal editor, http://127.0.0.1:9317/mcp; set MONOLITH_URL
-for another port). NSYNK addition, see Docs/nsynk/readme.md.
+r"""Token-lean command line for the Monolith MCP server (Unreal editor of this workspace; port from
+its Monolith config, see the workspace guard below). NSYNK addition, see Docs/nsynk/readme.md.
 
 Why: Monolith responses are big (compiled HLSL ~20 kB, discover ~8 kB, graph dumps 5-30 kB) and an agent pays for every
 character it reads. This CLI calls Monolith directly over HTTP, does several calls in one go, and prints only what was
@@ -31,7 +31,6 @@ import sys
 import time
 import urllib.request
 
-URL = os.environ.get("MONOLITH_URL", "http://127.0.0.1:9317/mcp")
 HERE = os.path.dirname(os.path.abspath(__file__))
 SIG_FILE = os.path.join(HERE, "monolith_actions.txt")
 
@@ -54,6 +53,75 @@ def _find_project():
 
 
 PROJECT = _find_project()
+
+
+# ------------------------------------------------------------------------------------------------ workspace guard
+# Several Plastic workspaces of one project can run an editor each (e.g. two agents). Every editor writes
+# <its project>/Plugins/Monolith/Saved/.monolith_running (pid, port). This CLI only talks to the editor of the
+# workspace it sits in: the port comes from that workspace's config, MONOLITH_URL must agree with it, and the
+# process on the port must be an editor started with this workspace's .uproject. Override: MONO_GUARD=0.
+def _config_port():
+    port = None
+    for ini in (os.path.join(PROJECT, "Plugins", "Monolith", "Config", "DefaultMonolith.ini"),
+                os.path.join(PROJECT, "Saved", "Config", "WindowsEditor", "Monolith.ini")):
+        try:
+            m = re.findall(r"^\s*ServerPort\s*=\s*(\d+)", open(ini, encoding="utf-8", errors="replace").read(), re.M)
+            if m:
+                port = int(m[-1])
+        except OSError:
+            pass
+    return port or 9316
+
+
+class GuardError(Exception):
+    pass
+
+
+def _same_dir(a, b):
+    return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
+
+
+def _guard():
+    port = _config_port()
+    url = os.environ.get("MONOLITH_URL") or "http://127.0.0.1:%d/mcp" % port
+    if os.environ.get("MONO_GUARD") == "0":
+        return url
+    m = re.match(r"https?://(127\.0\.0\.1|localhost):(\d+)/", url)
+    if not m or int(m.group(2)) != port:
+        raise GuardError("workspace guard: MONOLITH_URL %s is not this workspace's editor (%s uses port %d)" % (url, PROJECT, port))
+    sentinel = os.path.join(PROJECT, "Plugins", "Monolith", "Saved", ".monolith_running")
+    try:
+        sen = json.load(open(sentinel, encoding="utf-8"))
+    except (OSError, ValueError):
+        raise GuardError("workspace guard: no running editor for %s (no %s)" % (PROJECT, sentinel))
+    if int(sen.get("port", -1)) != port:
+        raise GuardError("workspace guard: the editor of %s listens on %s, config says %d" % (PROJECT, sen.get("port"), port))
+    pid = int(sen["pid"])
+    ok_file = sentinel + ".verified"
+    try:
+        if open(ok_file).read().strip() == "%d %d" % (pid, port):
+            return url
+    except OSError:
+        pass
+    import subprocess
+    ns = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True).stdout
+    owner = {int(l.split()[-1]) for l in ns.splitlines() if "LISTENING" in l and re.search(r"127\.0\.0\.1:%d\s" % port, l)}
+    if owner != {pid}:
+        raise GuardError("workspace guard: port %d belongs to %s, not to this workspace's editor (pid %d)" % (port, sorted(owner), pid))
+    ps = subprocess.run(["powershell", "-NoProfile", "-Command",
+                         "(Get-CimInstance Win32_Process -Filter 'ProcessId=%d').CommandLine" % pid],
+                        capture_output=True, text=True).stdout
+    up = glob.glob(os.path.join(PROJECT, "*.uproject"))
+    if not up or not any(_same_dir(os.path.dirname(t.strip('"')), PROJECT) for t in re.findall(r'"[^"]+\.uproject"|\S+\.uproject', ps, re.I)):
+        raise GuardError("workspace guard: editor pid %d was not started with %s: %s" % (pid, PROJECT, ps.strip()[:300]))
+    open(ok_file, "w").write("%d %d" % (pid, port))
+    return url
+
+
+def _inside_project(path):
+    p = os.path.normcase(os.path.abspath(path))
+    root = os.path.normcase(os.path.abspath(PROJECT)) + os.sep
+    return p.startswith(root)
 SHOT_DIR = os.path.join(PROJECT, "Saved", "Screenshots", "WindowsEditor")
 OUT_DIR = os.environ.get("MONO_OUT", os.path.join(os.environ.get("TEMP", HERE), "mono"))
 TOOLS_NO_ACTION = {"monolith_discover", "monolith_guide", "monolith_status", "monolith_reindex", "monolith_update"}
@@ -67,7 +135,7 @@ class MonolithError(Exception):
 def rpc(tool, args, timeout=300):
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                        "params": {"name": tool, "arguments": args}}).encode()
-    req = urllib.request.Request(URL, data=body, headers={"Content-Type": "application/json",
+    req = urllib.request.Request(_guard(), data=body, headers={"Content-Type": "application/json",
                                                           "Accept": "application/json, text/event-stream"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         raw = r.read().decode("utf-8", "replace")
@@ -197,6 +265,11 @@ _HELPERS_ON_PATH = False
 
 def run_py(src, args=(), unattended=True):
     global _HELPERS_ON_PATH
+    if os.path.isfile(src) and not _inside_project(src) and os.environ.get("MONO_GUARD") != "0":
+        raise GuardError("workspace guard: %s is outside this workspace (%s); copy the script into it" % (src, PROJECT))
+    for a in args:
+        if re.match(r"^[A-Za-z]:[\\/]", a) and not _inside_project(a) and os.environ.get("MONO_GUARD") != "0":
+            raise GuardError("workspace guard: argument %s is outside this workspace (%s)" % (a, PROJECT))
     if not _HELPERS_ON_PATH:  # mono_helpers.py lives next to this file, outside the project's Content/Python
         here = HERE.replace("\\", "/")
         call("editor", "run_python", {"command": "import sys\nif %r not in sys.path: sys.path.insert(0, %r)" % (here, here),
@@ -430,8 +503,11 @@ def main():
     except MonolithError as e:
         print("ERROR " + str(e)[:3000])
         ok = False
+    except GuardError as e:
+        print("ERROR " + str(e))
+        ok = False
     except urllib.error.URLError as e:
-        print("ERROR Monolith not reachable at %s (%s) - editor running with the Monolith plugin?" % (URL, e.reason))
+        print("ERROR Monolith not reachable for %s (%s) - editor running with the Monolith plugin?" % (PROJECT, e.reason))
         ok = False
     sys.exit(0 if ok else 1)
 
